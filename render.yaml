@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: otc-signals
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_CHAT_IDS
+        sync: false
+      - key: OTCHARTS_API_KEY
+        sync: false
+      - key: MIN_SCORE
+        value: "4"
+      - key: SCAN_SECONDS
+        value: "60"
+      - key: UTC_OFFSET_MIN
+        value: "330"
+      - key: TZ_LABEL
+        value: IST
