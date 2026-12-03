@@ -1,0 +1,214 @@
+import asyncio
+import datetime as dt
+import json
+import logging
+import time
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, ContextTypes
+from . import config, backtest
+from .engine import Engine
+from .market import QuotexFeed
+from .store import DB
+
+log = logging.getLogger("bot")
+
+
+class App:
+    def __init__(self):
+        self.db = DB()
+        self.feed = QuotexFeed(on_error=self.notify_admin)
+        self.engine = None
+        self.tg = None
+        self._err_ts = {}
+
+    # ---------- plumbing ----------
+    def is_admin(self, uid):
+        return uid in config.ADMINS
+
+    async def notify_admin(self, source, message):
+        await self.db.log_error(source, message)
+        if time.time() - self._err_ts.get(source, 0) < 900:   # throttle: 1 alert / 15 min / source
+            return
+        self._err_ts[source] = time.time()
+        for a in config.ADMINS:
+            try:
+                await self.tg.bot.send_message(a, f"⚠️ [{source}] {str(message)[:300]}")
+            except Exception:
+                pass
+
+    async def broadcast(self, text):
+        msgs = []
+        for uid in await self.db.recipients():
+            try:
+                m = await self.tg.bot.send_message(uid, text)
+                msgs.append([uid, m.message_id])
+            except Exception as e:  # noqa
+                log.info("send to %s failed: %s", uid, type(e).__name__)
+            await asyncio.sleep(0.04)
+        return msgs
+
+    async def edit(self, chat_id, mid, text):
+        try:
+            await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid)
+        except Exception:
+            pass
+
+    async def post_init(self, application):
+        self.tg = application
+        await self.db.init()
+        self.engine = Engine(self.feed, self.db, self.broadcast, self.edit, self.notify_admin)
+        await self.engine.load()
+        application.create_task(self.feed.supervise())
+        application.create_task(self.engine.run())
+        application.create_task(self._startup_resolve())
+        if not config.QX_SSID:
+            await self.notify_admin("config", "QX_SSID is not set - no market data, no signals.")
+        log.info("Started. DB=%s admins=%d", "postgres" if self.db.pg else "sqlite", len(config.ADMINS))
+
+    async def _startup_resolve(self):
+        await asyncio.sleep(30)
+        if self.feed.connected:
+            await self.engine.resolve_pending()
+
+    async def post_shutdown(self, application):
+        await self.feed.close()
+
+    # ---------- user commands ----------
+    async def start(self, u: Update, c: ContextTypes.DEFAULT_TYPE):
+        await self.db.upsert_user(u.effective_user.id, u.effective_user.username, True)
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("📊 Stats", callback_data="stats")]])
+        await u.message.reply_text("Welcome. You are subscribed to OTC signals (2-minute expiry).\n"
+                                   "No signal is guaranteed. /stop to unsubscribe, /stats for results, /history for recent signals.", reply_markup=kb)
+
+    async def stop(self, u, c):
+        await self.db.upsert_user(u.effective_user.id, u.effective_user.username, False)
+        await u.message.reply_text("Unsubscribed. /start to resume.")
+
+    async def _stats_text(self):
+        day = int(dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        def fmt(s):
+            w, l, d = s.get("WIN", 0), s.get("LOSS", 0), s.get("DRAW", 0)
+            return f"{w}W/{l}L/{d}D" + (f" ({100 * w / (w + l):.0f}% of decided)" if w + l else "")
+        return f"Today (UTC): {fmt(await self.db.stats(day))}\nAll time: {fmt(await self.db.stats(0))}\nResults are price-based, not broker settlements."
+
+    async def stats(self, u, c):
+        await u.message.reply_text(await self._stats_text())
+
+    async def stats_cb(self, u, c):
+        q = u.callback_query
+        await q.answer()
+        await q.message.reply_text(await self._stats_text())
+
+    async def history(self, u, c):
+        rows = await self.db.recent(10)
+        if not rows:
+            return await u.message.reply_text("No signals yet.")
+        await u.message.reply_text("\n".join(
+            f"#{r['id']} {r['asset']} {r['direction']} {r['score']}/6 → {r['result'] or 'pending'}" for r in rows))
+
+    async def help(self, u, c):
+        t = "/start /stop /stats /history /status"
+        if self.is_admin(u.effective_user.id):
+            t += ("\nAdmin: /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, /backtest SYMBOL, "
+                  "/users, /ban ID, /unban ID, /errors, /why")
+        await u.message.reply_text(t)
+
+    async def status(self, u, c):
+        e = self.engine
+        txt = (f"Engine: {'ON' if e.on else 'OFF'} | Quotex: {'connected' if self.feed.connected else 'DISCONNECTED'}\n"
+               f"OTC assets open: {len(self.feed.tradable())} | Min score: {e.min_score()}/6 | Expiry: 2 min")
+        if self.is_admin(u.effective_user.id) and self.feed.last_error:
+            txt += f"\nLast feed error: {self.feed.last_error[:200]}"
+        await u.message.reply_text(txt)
+
+    # ---------- admin ----------
+    def _adm(f):
+        async def w(self, u, c):
+            if not self.is_admin(u.effective_user.id):
+                return
+            return await f(self, u, c)
+        return w
+
+    @_adm
+    async def engine_cmd(self, u, c):
+        a = (c.args[0].lower() if c.args else "")
+        if a in ("on", "off"):
+            self.engine.on = a == "on"
+            self.engine.paused_day = None
+            await self.engine.save()
+        await u.message.reply_text(f"Engine {'ON' if self.engine.on else 'OFF'}")
+
+    @_adm
+    async def assets(self, u, c):
+        t = self.feed.tradable()
+        en = self.engine.enabled
+        await u.message.reply_text(f"Tradable OTC ({len(t)}): " + ", ".join(t) + f"\nEnabled filter: {', '.join(sorted(en)) or 'ALL tradable'}")
+
+    @_adm
+    async def enable(self, u, c):
+        if not c.args:
+            return await u.message.reply_text("/enable EURUSD_otc")
+        s = c.args[0]
+        if s not in self.feed.assets:
+            return await u.message.reply_text("Unknown OTC symbol. See /assets.")
+        self.engine.enabled.add(s)
+        await self.engine.save()
+        await u.message.reply_text(f"Enabled {s}")
+
+    @_adm
+    async def disable(self, u, c):
+        if c.args:
+            self.engine.enabled.discard(c.args[0])
+            await self.engine.save()
+        await u.message.reply_text(f"Enabled filter: {', '.join(sorted(self.engine.enabled)) or 'ALL tradable'}")
+
+    @_adm
+    async def users(self, u, c):
+        await u.message.reply_text(f"Registered users: {await self.db.user_count()} | Admins: {len(config.ADMINS)}")
+
+    @_adm
+    async def ban(self, u, c):
+        if c.args and c.args[0].isdigit():
+            await self.db.set_ban(int(c.args[0]), True)
+            await u.message.reply_text("Banned.")
+
+    @_adm
+    async def unban(self, u, c):
+        if c.args and c.args[0].isdigit():
+            await self.db.set_ban(int(c.args[0]), False)
+            await u.message.reply_text("Unbanned.")
+
+    @_adm
+    async def errors(self, u, c):
+        rows = await self.db.fetch("SELECT ts,source,message FROM errors ORDER BY id DESC LIMIT 8")
+        await u.message.reply_text("\n".join(f"{time.strftime('%H:%M:%S', time.gmtime(r['ts']))} {r['source']}: {r['message'][:120]}" for r in rows) or "No errors.")
+
+    @_adm
+    async def why(self, u, c):
+        r = self.engine.last_reject
+        await u.message.reply_text("Last scan decisions:\n" + "\n".join(f"{k}: {v}" for k, v in list(r.items())[:25]) if r else "No scan yet.")
+
+    @_adm
+    async def backtest_cmd(self, u, c):
+        if not c.args:
+            return await u.message.reply_text("/backtest EURUSD_otc")
+        s = c.args[0]
+        if not self.feed.connected or s not in self.feed.assets:
+            return await u.message.reply_text("Not connected or unknown symbol.")
+        await u.message.reply_text("Fetching real history and running backtest...")
+        rows = await self.feed.history(s, 60, 3000)
+        rep = await asyncio.to_thread(backtest.run, rows, self.feed.payout(s) or 80.0)
+        txt = backtest.to_text(s, rep)
+        await self.db.save_backtest(s, json.dumps(rep))
+        await u.message.reply_text(txt)
+
+    def build(self):
+        app = Application.builder().token(config.TOKEN).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
+        from telegram.ext import CallbackQueryHandler
+        for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
+                         ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("assets", self.assets),
+                         ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
+                         ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("backtest", self.backtest_cmd)]:
+            app.add_handler(CommandHandler(name, fn))
+        app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
+        return app

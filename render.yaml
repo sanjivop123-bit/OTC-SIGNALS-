@@ -9,13 +9,13 @@ services:
         sync: false
       - key: ADMIN_CHAT_IDS
         sync: false
-      - key: OTCHARTS_API_KEY
+      - key: QX_SSID
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: QX_DEMO
+        value: "1"
       - key: MIN_SCORE
-        value: "4"
-      - key: SCAN_SECONDS
-        value: "60"
-      - key: UTC_OFFSET_MIN
-        value: "330"
-      - key: TZ_LABEL
-        value: IST
+        value: "5"
+      - key: MIN_PAYOUT
+        value: "80"

@@ -1,0 +1,173 @@
+"""Scanner + publisher + 2-minute result tracker. Prediction and broker settlement are separate concepts:
+RESULT here = price comparison on candle data (entry open vs expiry close), not a broker statement."""
+import asyncio
+import datetime as dt
+import logging
+import time
+from . import config, strategy, formatter
+
+log = logging.getLogger("engine")
+
+
+class Engine:
+    def __init__(self, feed, db, send, edit, notify_admin):
+        self.feed, self.db = feed, db
+        self.send, self.edit, self.notify_admin = send, edit, notify_admin
+        self.on = True
+        self.enabled = set()          # admin-enabled assets (empty = all tradable)
+        self.seen = set()
+        self.last_sig = {}
+        self.boost_until = 0.0
+        self.paused_day = None
+        self.last_scan = 0.0
+        self.last_reject = {}
+
+    async def load(self):
+        v = await self.db.get_setting("enabled_assets", "")
+        self.enabled = {x for x in v.split(",") if x}
+        self.on = (await self.db.get_setting("engine_on", "1")) == "1"
+
+    async def save(self):
+        await self.db.set_setting("enabled_assets", ",".join(sorted(self.enabled)))
+        await self.db.set_setting("engine_on", "1" if self.on else "0")
+
+    def min_score(self):
+        return min(6, config.MIN_SCORE + (1 if time.time() < self.boost_until else 0))
+
+    def cooldown(self):
+        return config.COOLDOWN_SEC * (2 if time.time() < self.boost_until else 1)
+
+    async def run(self):
+        while True:
+            nxt = (int(time.time() // 60) + 1) * 60
+            await asyncio.sleep(max(0, nxt + 2 - time.time()))   # 2s after the 1M candle closed
+            try:
+                if self.on and self.feed.connected:
+                    await self.scan(nxt)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa
+                log.exception("scan failed")
+                await self.notify_admin("scan", f"{type(e).__name__}: {e}")
+
+    async def scan(self, entry_ts: int):
+        today = dt.datetime.utcnow().date()
+        if self.paused_day == today:
+            return
+        self.last_scan = time.time()
+        assets = [a for a in self.feed.tradable() if not self.enabled or a in self.enabled]
+        sem = asyncio.Semaphore(config.CONCURRENCY)
+        cands = []
+
+        async def one(a):
+            async with sem:
+                try:
+                    c1 = await self.feed.candles(a, 60, 200)
+                    if not c1 or c1[-1]["t"] != entry_ts - 60:
+                        self.last_reject[a] = "stale/missing 1M data"
+                        return
+                    c5 = await self.feed.candles(a, 300, 120, max_age_candles=2)
+                    c15 = await self.feed.candles(a, 900, 120, max_age_candles=2)
+                    if not c5 or not c15:
+                        self.last_reject[a] = "stale/missing HTF data"
+                        return
+                    d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
+                    self.last_reject[a] = d.reject or "signal"
+                    if d.direction != "WAIT":
+                        cands.append((a, d, c1[-1]["c"]))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa
+                    self.last_reject[a] = f"error {type(e).__name__}"
+        await asyncio.gather(*(one(a) for a in assets))
+        cands.sort(key=lambda x: (x[1].score, x[1].adx), reverse=True)
+        sent = 0
+        for a, d, price in cands:
+            if sent >= config.MAX_SIGNALS_PER_SCAN:
+                break
+            key = (a, d.candle_t)
+            if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
+                continue
+            if time.time() - entry_ts > config.MAX_SIGNAL_DELAY_SEC:
+                log.info("Dropping delayed signal %s", a)
+                continue
+            await self.publish(a, d, price, entry_ts)
+            self.seen.add(key)
+            self.last_sig[a] = time.time()
+            sent += 1
+        if len(self.seen) > 5000:
+            self.seen = set(list(self.seen)[-2000:])
+
+    async def publish(self, asset, d, price, entry_ts):
+        sid = await self.db.add_signal({
+            "asset": asset, "direction": d.direction, "score": d.score, "created_ts": int(time.time()),
+            "entry_ts": entry_ts, "expiry_ts": entry_ts + config.EXPIRY_SEC, "signal_price": price,
+            "payout": self.feed.payout(asset),
+            "analysis": {"passed": d.passed, "adx": round(d.adx, 1), "rsi": round(d.rsi, 1), "t5": d.trend5, "t15": d.trend15}})
+        text = formatter.format_signal(asset, d.direction, d.passed, d.trend5, d.score)
+        msgs = await self.send(text)
+        await self.db.set_msgs(sid, msgs)
+        log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
+        asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
+
+    async def settle(self, asset, direction, entry_ts, count=30):
+        """entry = open of the candle starting at entry_ts; expiry = close of the candle starting at entry_ts+60."""
+        rows = await self.feed.history(asset, 60, count)
+        by_t = {r["t"]: r for r in rows}
+        a, b = by_t.get(entry_ts), by_t.get(entry_ts + 60)
+        if not a or not b:
+            return None
+        e, x = a["o"], b["c"]
+        if abs(x - e) <= 1e-9 * max(1.0, abs(e)):
+            res = "DRAW"
+        else:
+            res = "WIN" if ((x > e) == (direction == "CALL")) else "LOSS"
+        return e, x, res
+
+    async def track(self, sid, asset, direction, entry_ts, d=None, msgs=None):
+        try:
+            await asyncio.sleep(max(0, entry_ts + config.EXPIRY_SEC + 4 - time.time()))
+            out = None
+            for _ in range(12):
+                try:
+                    out = await self.settle(asset, direction, entry_ts)
+                except Exception as e:  # noqa
+                    log.debug("settle retry: %s", e)
+                if out:
+                    break
+                await asyncio.sleep(5)
+            if not out:
+                await self.db.log_error("tracker", f"no reliable data to settle signal {sid}")
+                return
+            e, x, res = out
+            await self.db.set_result(sid, e, x, res)
+            if msgs and d:
+                txt = formatter.format_signal(asset, direction, d.passed, d.trend5, d.score, res)
+                for chat_id, mid in msgs:
+                    await self.edit(chat_id, mid, txt)
+            await self.after_result()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa
+            log.exception("tracker failed")
+            await self.db.log_error("tracker", e)
+
+    async def resolve_pending(self):
+        for s in await self.db.pending():
+            try:
+                out = await self.settle(s["asset"], s["direction"], s["entry_ts"], count=300)
+                if out:
+                    await self.db.set_result(s["id"], *out)
+            except Exception:
+                pass
+
+    async def after_result(self):
+        last = await self.db.last_results(3)
+        if len(last) == 3 and all(r == "LOSS" for r in last) and time.time() >= self.boost_until:
+            self.boost_until = time.time() + 3600
+            await self.notify_admin("risk", "3 consecutive losses: min score +1 and cooldown x2 for 60 minutes")
+        day = int(dt.datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=dt.timezone.utc).timestamp())
+        st = await self.db.stats(day)
+        if st.get("LOSS", 0) >= config.MAX_DAILY_LOSSES and self.paused_day != dt.datetime.utcnow().date():
+            self.paused_day = dt.datetime.utcnow().date()
+            await self.notify_admin("risk", f"Daily loss limit {config.MAX_DAILY_LOSSES} reached: scanning paused until 00:00 UTC")

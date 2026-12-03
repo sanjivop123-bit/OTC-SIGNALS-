@@ -1,0 +1,34 @@
+"""Central configuration. Values come from environment variables only."""
+import os
+import re
+
+
+def _int(name, default, lo=None, hi=None):
+    try:
+        v = int(os.getenv(name, str(default)))
+    except ValueError:
+        v = default
+    if lo is not None:
+        v = max(lo, v)
+    if hi is not None:
+        v = min(hi, v)
+    return v
+
+
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+ADMINS = {int(x) for x in re.split(r"[,;\s]+", os.getenv("ADMIN_CHAT_IDS", "")) if x.lstrip("-").isdigit()}
+QX_SSID = os.getenv("QX_SSID", "").strip()
+QX_DEMO = os.getenv("QX_DEMO", "1") != "0"
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+
+EXPIRY_SEC = 120  # FIXED: every signal expires in exactly 2 minutes. Never configurable.
+MIN_SCORE = _int("MIN_SCORE", 5, 3, 6)
+MIN_PAYOUT = _int("MIN_PAYOUT", 80, 0, 100)
+ADX_MIN = _int("ADX_MIN", 20, 10, 40)
+COOLDOWN_SEC = _int("COOLDOWN_SEC", 300, 120, 7200)
+MAX_SIGNALS_PER_SCAN = _int("MAX_SIGNALS_PER_SCAN", 2, 1, 10)
+MAX_SIGNAL_DELAY_SEC = _int("MAX_SIGNAL_DELAY_SEC", 20, 5, 40)
+MAX_DAILY_LOSSES = _int("MAX_DAILY_LOSSES", 6, 1, 50)
+CONCURRENCY = _int("SCAN_CONCURRENCY", 4, 1, 8)
+HEADER = os.getenv("SIGNAL_HEADER", "HONESTY AI VIP SIGNAL")
