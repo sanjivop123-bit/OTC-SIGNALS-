@@ -17,7 +17,16 @@ def _int(name, default, lo=None, hi=None):
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 ADMINS = {int(x) for x in re.split(r"[,;\s]+", os.getenv("ADMIN_CHAT_IDS", "")) if x.lstrip("-").isdigit()}
-QX_SSID = os.getenv("QX_SSID", "").strip()
+def _norm_ssid(v: str) -> str:
+    """Accept a bare session token, a quoted value, or the full 42["authorization",...] frame."""
+    v = v.strip().strip('"').strip("'").strip()
+    if v and not v.startswith("42["):
+        demo = os.getenv("QX_DEMO", "1") != "0"
+        v = '42["authorization",{"session":"%s","isDemo":%d,"tournamentId":0}]' % (v, 1 if demo else 0)
+    return v
+
+
+QX_SSID = _norm_ssid(os.getenv("QX_SSID", ""))
 QX_DEMO = os.getenv("QX_DEMO", "1") != "0"
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
