@@ -1,0 +1,59 @@
+"""Phone/PC helper: logs in to Quotex and prints a ready-to-paste QX_SSID.
+Nothing is saved to disk. Password is typed hidden. Run:  python tools/get_ssid.py
+Needs:  pip install cloudscraper beautifulsoup4 requests
+"""
+import getpass
+import json
+import re
+import sys
+
+import cloudscraper
+from bs4 import BeautifulSoup
+
+BASE = "https://qxbroker.com"
+
+
+def main():
+    email = input("Quotex email: ").strip()
+    password = getpass.getpass("Quotex password (hidden): ")
+    demo = input("Use DEMO account? [Y/n]: ").strip().lower() != "n"
+    login_url = f"{BASE}/en/sign-in/"
+    target = f"{BASE}/en/demo-trade" if demo else f"{BASE}/en/trade"
+
+    s = cloudscraper.create_scraper()
+    r = s.get(login_url, timeout=30)
+    if r.status_code != 200:
+        sys.exit(f"Could not open login page (HTTP {r.status_code}). Try again later or use WiFi/other network.")
+    form = BeautifulSoup(r.text, "html.parser").select_one('#tab-1 form[action$="/sign-in/"] input[name="_token"]')
+    if not form or not form.get("value"):
+        sys.exit("Login form/CSRF token not found (Quotex page changed or blocked this request).")
+
+    r2 = s.post(login_url, data={"_token": form["value"], "email": email, "password": password, "remember": "1"},
+                headers={"Referer": login_url}, timeout=30, allow_redirects=False)
+    loc = r2.headers.get("Location", "")
+    if r2.status_code in (301, 302, 303, 307, 308) and loc:
+        s.get(loc if loc.startswith("http") else BASE + loc, timeout=30)
+    elif r2.status_code == 200:
+        sys.exit("Login was not accepted. Wrong email/password, or Quotex wants an email PIN / captcha. "
+                 "Log in once in your phone browser first, then retry.")
+    r3 = s.get(target, timeout=30, headers={"Referer": login_url})
+    if "pin" in r3.url.lower() or "two-factor" in r3.url.lower():
+        sys.exit("Quotex asks for an email PIN. Cannot continue from this script.")
+
+    cookies = s.cookies.get_dict()
+    sess = next((v for k, v in cookies.items() if k.lower() in ("session", "ssid", "qx_session") and v), None)
+    if not sess:
+        m = re.search(r'"token"\s*:\s*"([^"]+)"', r3.text)
+        sess = m.group(1) if m else None
+    if not sess:
+        sys.exit("Logged in but no session value found. Send me this message (no password) and I will adapt the script.")
+
+    ssid = '42["authorization",' + json.dumps({"session": sess, "isDemo": 1 if demo else 0, "tournamentId": 0}, separators=(",", ":")) + "]"
+    print("\n=== Copy EVERYTHING between the lines into Render as QX_SSID ===")
+    print(ssid)
+    print("=== keep it secret; anyone with it can use your session ===")
+    print("Also set QX_DEMO=" + ("1" if demo else "0"))
+
+
+if __name__ == "__main__":
+    main()
