@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from otcbot import config
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+for _n in ("httpx", "httpcore", "telegram", "websockets"):
+    logging.getLogger(_n).setLevel(logging.WARNING)  # httpx INFO logs would print the bot token in URLs
 log = logging.getLogger("run")
 APP = None
 
