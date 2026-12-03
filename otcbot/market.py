@@ -41,6 +41,11 @@ class QuotexFeed:
             except Exception:
                 pass
         self.client = AsyncQuotexClient(ssid=config.QX_SSID, is_demo=config.QX_DEMO, auto_reconnect=True)
+        if not getattr(QuotexFeed, "_sink", False):   # show the library's own warnings/errors (never the SSID)
+            import sys
+            from loguru import logger as _lg
+            _lg.add(sys.stderr, level="WARNING", filter=lambda r: "42[" not in r["message"] and "session" not in r["message"].lower())
+            QuotexFeed._sink = True
         ok = await asyncio.wait_for(self.client.connect(), 90)
         if not ok:
             self.last_error = "connect() returned False (SSID expired or rejected?)"
