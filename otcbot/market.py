@@ -51,6 +51,10 @@ class QuotexFeed:
         delay = 5
         while not self._stop:
             try:
+                if not config.QX_SSID:      # config problem, not a feed error: no retry storm, no alert spam
+                    self.last_error = "QX_SSID not set"
+                    await asyncio.sleep(60)
+                    continue
                 if not self.connected:
                     log.info("Connecting to Quotex ...")
                     if await self._connect_once():
