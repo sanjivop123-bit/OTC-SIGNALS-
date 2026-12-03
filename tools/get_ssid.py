@@ -48,11 +48,17 @@ def main():
     if not sess:
         sys.exit("Logged in but no session value found. Send me this message (no password) and I will adapt the script.")
 
-    ssid = '42["authorization",' + json.dumps({"session": sess, "isDemo": 1 if demo else 0, "tournamentId": 0}, separators=(",", ":")) + "]"
-    print("\n=== Copy EVERYTHING between the lines into Render as QX_SSID ===")
-    print(ssid)
-    print("=== keep it secret; anyone with it can use your session ===")
-    print("Also set QX_DEMO=" + ("1" if demo else "0"))
+    def frame(v):
+        return '42["authorization",' + json.dumps({"session": v, "isDemo": 1 if demo else 0, "tournamentId": 0}, separators=(",", ":")) + "]"
+
+    m = re.search(r'"token"\s*:\s*"([^"]+)"', r3.text)
+    tok = m.group(1) if m else None
+    print("\n=== OPTION A (try first). Copy the line into Render as QX_SSID ===")
+    print(frame(sess))
+    if tok and tok != sess:
+        print("\n=== OPTION B (use only if A still shows DISCONNECTED) ===")
+        print(frame(tok))
+    print("\nKeep these secret. Also set QX_DEMO=" + ("1" if demo else "0"))
 
 
 if __name__ == "__main__":
