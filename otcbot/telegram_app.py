@@ -27,9 +27,10 @@ class App:
 
     async def notify_admin(self, source, message):
         await self.db.log_error(source, message)
-        if time.time() - self._err_ts.get(source, 0) < 900:   # throttle: 1 alert / 15 min / source
+        key = (source, str(message)[:80])
+        if time.time() - self._err_ts.get(key, 0) < 6 * 3600:   # same alert at most once per 6 hours
             return
-        self._err_ts[source] = time.time()
+        self._err_ts[key] = time.time()
         for a in config.ADMINS:
             try:
                 await self.tg.bot.send_message(a, f"⚠️ [{source}] {str(message)[:300]}")
