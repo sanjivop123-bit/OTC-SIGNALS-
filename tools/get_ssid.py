@@ -13,6 +13,21 @@ from bs4 import BeautifulSoup
 BASE = "https://qxbroker.com"
 
 
+def diag(s, url, status):
+    """Explain WHY login did not complete (password is not necessarily wrong)."""
+    try:
+        t = s.get(url if url.startswith("http") else BASE + url, timeout=30).text.lower()
+    except Exception:
+        t = ""
+    keys = ("pin", "captcha", "verification", "verify", "incorrect", "invalid", "wrong", "too many", "blocked")
+    flags = [k for k in keys if k in t]
+    print("\nLOGIN NOT COMPLETED. HTTP", status, "->", url.split("?")[0])
+    print("Page hints:", ", ".join(flags) or "none")
+    print("pin/verify/captcha = Quotex wants a code or robot check (password may be fine).")
+    print("incorrect/invalid/wrong = email or password rejected.")
+    sys.exit("Send me the 3 lines above.")
+
+
 def main():
     email = input("Quotex email: ").strip()
     password = getpass.getpass("Quotex password (hidden): ")
@@ -32,7 +47,7 @@ def main():
                 headers={"Referer": login_url}, timeout=30, allow_redirects=False)
     loc = r2.headers.get("Location", "")
     if "sign-in" in loc:
-        sys.exit("LOGIN FAILED: wrong Quotex email or Quotex password (not your Gmail password).")
+        diag(s, loc, r2.status_code)
     if r2.status_code in (301, 302, 303, 307, 308) and loc:
         s.get(loc if loc.startswith("http") else BASE + loc, timeout=30)
     elif r2.status_code == 200:
@@ -43,7 +58,7 @@ def main():
         sys.exit("Quotex asks for an email PIN. Cannot continue from this script.")
 
     if "sign-in" in r3.url:
-        sys.exit("LOGIN FAILED: wrong Quotex email or Quotex password (not your Gmail password).")
+        diag(s, r3.url, r3.status_code)
     cookies = s.cookies.get_dict()
     cookie_val = next((v for k, v in cookies.items() if k.lower() in ("session", "ssid", "qx_session") and v), None)
     token = None
