@@ -41,24 +41,33 @@ def main():
         sys.exit("Quotex asks for an email PIN. Cannot continue from this script.")
 
     cookies = s.cookies.get_dict()
-    sess = next((v for k, v in cookies.items() if k.lower() in ("session", "ssid", "qx_session") and v), None)
-    if not sess:
-        m = re.search(r'"token"\s*:\s*"([^"]+)"', r3.text)
-        sess = m.group(1) if m else None
-    if not sess:
-        sys.exit("Logged in but no session value found. Send me this message (no password) and I will adapt the script.")
+    cookie_val = next((v for k, v in cookies.items() if k.lower() in ("session", "ssid", "qx_session") and v), None)
+    token = None
+    m = re.search(r'window\.settings\s*=\s*(\{.*?\});', r3.text, re.S) or re.search(r'"token"\s*:\s*"([^"]+)"', r3.text)
+    if m:
+        g = m.group(1)
+        if g.startswith("{"):
+            try:
+                token = json.loads(g).get("token")
+            except Exception:
+                mm = re.search(r'"token"\s*:\s*"([^"]+)"', g)
+                token = mm.group(1) if mm else None
+        else:
+            token = g
+    if not token and not cookie_val:
+        sys.exit("Logged in but no session/token found.")
 
     def frame(v):
         return '42["authorization",' + json.dumps({"session": v, "isDemo": 1 if demo else 0, "tournamentId": 0}, separators=(",", ":")) + "]"
 
-    m = re.search(r'"token"\s*:\s*"([^"]+)"', r3.text)
-    tok = m.group(1) if m else None
-    print("\n=== OPTION A (try first). Copy the line into Render as QX_SSID ===")
-    print(frame(sess))
-    if tok and tok != sess:
-        print("\n=== OPTION B (use only if A still shows DISCONNECTED) ===")
-        print(frame(tok))
-    print("\nKeep these secret. Also set QX_DEMO=" + ("1" if demo else "0"))
+    print("\nQX_DEMO=" + ("1" if demo else "0"))
+    if token:
+        print("\n=== OPTION A (token, try this first) - copy the WHOLE line ===")
+        print(frame(token))
+    if cookie_val and cookie_val != token:
+        print("\n=== OPTION B (cookie) ===")
+        print(frame(cookie_val))
+    print("\nEach line must END with }] . Keep it secret.")
 
 
 if __name__ == "__main__":
