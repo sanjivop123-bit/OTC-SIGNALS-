@@ -31,6 +31,8 @@ def main():
     r2 = s.post(login_url, data={"_token": form["value"], "email": email, "password": password, "remember": "1"},
                 headers={"Referer": login_url}, timeout=30, allow_redirects=False)
     loc = r2.headers.get("Location", "")
+    if "sign-in" in loc:
+        sys.exit("LOGIN FAILED: wrong Quotex email or Quotex password (not your Gmail password).")
     if r2.status_code in (301, 302, 303, 307, 308) and loc:
         s.get(loc if loc.startswith("http") else BASE + loc, timeout=30)
     elif r2.status_code == 200:
@@ -40,6 +42,8 @@ def main():
     if "pin" in r3.url.lower() or "two-factor" in r3.url.lower():
         sys.exit("Quotex asks for an email PIN. Cannot continue from this script.")
 
+    if "sign-in" in r3.url:
+        sys.exit("LOGIN FAILED: wrong Quotex email or Quotex password (not your Gmail password).")
     cookies = s.cookies.get_dict()
     cookie_val = next((v for k, v in cookies.items() if k.lower() in ("session", "ssid", "qx_session") and v), None)
     token = None
@@ -54,8 +58,8 @@ def main():
                 token = mm.group(1) if mm else None
         else:
             token = g
-    if not token and not cookie_val:
-        sys.exit("Logged in but no session/token found.")
+    if not token:
+        sys.exit("LOGIN FAILED: no account token on the trade page. Wrong Quotex password, or Quotex blocked this request.")
 
     def frame(v):
         return '42["authorization",' + json.dumps({"session": v, "isDemo": 1 if demo else 0, "tournamentId": 0}, separators=(",", ":")) + "]"
