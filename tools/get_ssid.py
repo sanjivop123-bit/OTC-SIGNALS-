@@ -13,6 +13,29 @@ from bs4 import BeautifulSoup
 BASE = "https://qxbroker.com"
 
 
+def try_pin(s, loc):
+    """Quotex may ask for an email PIN (field keep_code) on a new device. Returns True if the PIN step succeeded."""
+    url = loc if loc.startswith("http") else BASE + loc
+    pg = s.get(url, timeout=30)
+    soup = BeautifulSoup(pg.text, "html.parser")
+    inp = soup.select_one('input[name="keep_code"]')
+    if not inp:
+        return False
+    form = inp.find_parent("form")
+    print("\nQuotex sent a PIN code to your email. Open Gmail, find the Quotex mail, read the code.")
+    pin = input("PIN code: ").strip()
+    data = {i.get("name"): i.get("value", "") for i in (form.select("input[name]") if form else []) if i.get("type") != "password"}
+    data["keep_code"] = pin
+    action = (form.get("action") if form else "") or url
+    r = s.post(action if action.startswith("http") else BASE + action, data=data, headers={"Referer": url},
+               timeout=30, allow_redirects=False)
+    nxt = r.headers.get("Location", "")
+    if r.status_code in (301, 302, 303, 307, 308) and nxt and "sign-in" not in nxt:
+        s.get(nxt if nxt.startswith("http") else BASE + nxt, timeout=30)
+        return True
+    return False
+
+
 def diag(s, url, status):
     """Explain WHY login did not complete (password is not necessarily wrong)."""
     try:
@@ -47,7 +70,8 @@ def main():
                 headers={"Referer": login_url}, timeout=30, allow_redirects=False)
     loc = r2.headers.get("Location", "")
     if "sign-in" in loc:
-        diag(s, loc, r2.status_code)
+        if not try_pin(s, loc):
+            diag(s, loc, r2.status_code)
     if r2.status_code in (301, 302, 303, 307, 308) and loc:
         s.get(loc if loc.startswith("http") else BASE + loc, timeout=30)
     elif r2.status_code == 200:
