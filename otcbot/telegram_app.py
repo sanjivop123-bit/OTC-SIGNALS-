@@ -28,7 +28,7 @@ class App:
     async def notify_admin(self, source, message):
         await self.db.log_error(source, message)
         key = (source, str(message)[:80])
-        if time.time() - self._err_ts.get(key, 0) < 6 * 3600:   # same alert at most once per 6 hours
+        if time.time() - self._err_ts.get(key, 0) < 7200:   # same alert at most once per 2 hours
             return
         self._err_ts[key] = time.time()
         for a in config.ADMINS:
@@ -37,11 +37,21 @@ class App:
             except Exception:
                 pass
 
-    async def broadcast(self, text):
+    async def broadcast(self, text, asset=None, direction=None):
         msgs = []
+        png = None
+        if asset and direction:
+            try:
+                from . import card
+                png = card.make(asset, direction)
+            except Exception as ex:  # noqa
+                log.warning("card failed: %s", ex)
         for uid in await self.db.recipients():
             try:
-                m = await self.tg.bot.send_message(uid, text)
+                if png:
+                    m = await self.tg.bot.send_photo(uid, png, caption=text)
+                else:
+                    m = await self.tg.bot.send_message(uid, text)
                 msgs.append([uid, m.message_id])
             except Exception as e:  # noqa
                 log.info("send to %s failed: %s", uid, type(e).__name__)
@@ -50,15 +60,21 @@ class App:
 
     async def edit(self, chat_id, mid, text):
         try:
-            await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid)
+            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=text)
         except Exception:
-            pass
+            try:
+                await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid)
+            except Exception:
+                pass
 
     async def post_init(self, application):
         self.tg = application
         await self.db.init()
         self.engine = Engine(self.feed, self.db, self.broadcast, self.edit, self.notify_admin)
         await self.engine.load()
+        saved, saved_env = await self.db.get_setting("qx_ssid"), await self.db.get_setting("qx_env")
+        if saved and saved_env == config.QX_SSID:   # use a /token set at runtime unless the Render env value changed since
+            self.feed.ssid = saved
         application.create_task(self.feed.supervise())
         application.create_task(self.engine.run())
         application.create_task(self._startup_resolve())
@@ -111,7 +127,7 @@ class App:
         t = "/start /stop /stats /history /status"
         if self.is_admin(u.effective_user.id):
             t += ("\nAdmin: /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, /backtest SYMBOL, "
-                  "/users, /ban ID, /unban ID, /errors, /why")
+                  "/users, /ban ID, /unban ID, /errors, /why, /token NEW")
         await u.message.reply_text(t)
 
     async def status(self, u, c):
@@ -129,6 +145,23 @@ class App:
                 return
             return await f(self, u, c)
         return w
+
+    @_adm
+    async def token(self, u, c):
+        raw = "".join(c.args).strip()
+        try:
+            await u.message.delete()      # keep the secret out of the chat
+        except Exception:
+            pass
+        chat = u.effective_chat.id
+        if len(raw) < 20:
+            return await self.tg.bot.send_message(chat, "Usage: /token YOUR_QUOTEX_TOKEN (the token value from the Quotex page).")
+        ssid = config._norm_ssid(raw)
+        self.feed.set_ssid(ssid)
+        await self.db.set_setting("qx_ssid", ssid)
+        await self.db.set_setting("qx_env", config.QX_SSID)
+        self._err_ts.clear()
+        await self.tg.bot.send_message(chat, "Token saved. Reconnecting... send /status in 30 seconds.")
 
     @_adm
     async def engine_cmd(self, u, c):
@@ -207,7 +240,7 @@ class App:
         app = Application.builder().token(config.TOKEN).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
         from telegram.ext import CallbackQueryHandler
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
-                         ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("assets", self.assets),
+                         ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("token", self.token), ("assets", self.assets),
                          ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
                          ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("backtest", self.backtest_cmd)]:
             app.add_handler(CommandHandler(name, fn))

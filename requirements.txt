@@ -1,6 +1,7 @@
 python-telegram-bot==21.6
 asyncpg>=0.29
 pandas>=2.0
+Pillow>=10.1
 numpy>=1.26
 loguru>=0.7
 requests>=2.31

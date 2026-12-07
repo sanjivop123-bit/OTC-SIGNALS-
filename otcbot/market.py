@@ -25,13 +25,15 @@ class QuotexFeed:
         self.last_ok = 0.0
         self.on_error = on_error
         self._stop = False
+        self.ssid = config.QX_SSID
+        self.kick = asyncio.Event()
 
     @property
     def connected(self) -> bool:
         return self.client is not None and _connected(self.client)
 
     async def _connect_once(self) -> bool:
-        if not config.QX_SSID:
+        if not self.ssid:
             self.last_error = "QX_SSID not set"
             return False
         from api_quotex import AsyncQuotexClient  # library from https://github.com/A11ksa/API-Quotex
@@ -40,7 +42,7 @@ class QuotexFeed:
                 await asyncio.wait_for(self.client.disconnect(), 15)
             except Exception:
                 pass
-        self.client = AsyncQuotexClient(ssid=config.QX_SSID, is_demo=config.QX_DEMO, auto_reconnect=True)
+        self.client = AsyncQuotexClient(ssid=self.ssid, is_demo=config.QX_DEMO, auto_reconnect=True)
         if not getattr(QuotexFeed, "_sink", False):   # show the library's own warnings/errors (never the SSID)
             import sys
             from loguru import logger as _lg
@@ -48,7 +50,7 @@ class QuotexFeed:
             QuotexFeed._sink = True
         ok = await asyncio.wait_for(self.client.connect(), 90)
         if not ok:
-            self.last_error = "connect() returned False (SSID expired or rejected?)"
+            self.last_error = "Quotex session token expired. Admin: send /token NEW_TOKEN to the bot."
         return bool(ok)
 
     async def supervise(self):
@@ -56,9 +58,13 @@ class QuotexFeed:
         delay = 5
         while not self._stop:
             try:
-                if not config.QX_SSID:      # config problem, not a feed error: no retry storm, no alert spam
+                if not self.ssid:      # config problem, not a feed error: no retry storm, no alert spam
                     self.last_error = "QX_SSID not set"
-                    await asyncio.sleep(60)
+                    try:
+                        await asyncio.wait_for(self.kick.wait(), 60)
+                    except asyncio.TimeoutError:
+                        pass
+                    self.kick.clear()
                     continue
                 if not self.connected:
                     log.info("Connecting to Quotex ...")
@@ -78,8 +84,25 @@ class QuotexFeed:
                 log.warning("Quotex feed problem: %s (retry in %ss)", self.last_error, delay)
                 if self.on_error:
                     await self.on_error("quotex", self.last_error)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 300)
+                try:
+                    await asyncio.wait_for(self.kick.wait(), delay)
+                    delay = 5
+                except asyncio.TimeoutError:
+                    delay = min(delay * 2, 300)
+                self.kick.clear()
+
+    def set_ssid(self, ssid: str):
+        """Hot-swap the session token and reconnect immediately."""
+        self.ssid = ssid
+        old, self.client = self.client, None
+        if old is not None:
+            async def _drop():
+                try:
+                    await asyncio.wait_for(old.disconnect(), 10)
+                except Exception:
+                    pass
+            asyncio.get_event_loop().create_task(_drop())
+        self.kick.set()
 
     async def refresh_assets(self, force=False):
         if not force and time.time() - self.assets_ts < 60:

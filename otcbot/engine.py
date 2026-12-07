@@ -105,7 +105,7 @@ class Engine:
             "payout": self.feed.payout(asset),
             "analysis": {"passed": d.passed, "adx": round(d.adx, 1), "rsi": round(d.rsi, 1), "t5": d.trend5, "t15": d.trend15}})
         text = formatter.format_signal(asset, d.direction, d.passed, d.trend5, d.score)
-        msgs = await self.send(text)
+        msgs = await self.send(text, asset, d.direction)
         await self.db.set_msgs(sid, msgs)
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
