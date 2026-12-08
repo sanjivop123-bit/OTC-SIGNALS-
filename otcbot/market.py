@@ -27,6 +27,7 @@ class QuotexFeed:
         self._stop = False
         self.ssid = config.QX_SSID
         self.kick = asyncio.Event()
+        self._htf = {}   # (sym, tf, count) -> (bucket, rows): 5M/15M closed candles only change once per bucket
 
     @property
     def connected(self) -> bool:
@@ -135,6 +136,10 @@ class QuotexFeed:
         """Closed candles only. Returns [] when data is stale/missing (caller must skip)."""
         def fresh(rows, now):
             return bool(rows) and rows[-1]["t"] >= (now // tf) * tf - tf * max_age_candles
+        if tf >= 300:   # reuse 5M/15M candles within the same bucket -> far fewer requests per scan
+            hit = self._htf.get((sym, tf, count))
+            if hit and hit[0] == int(time.time()) // tf:
+                return hit[1]
         now = int(time.time())
         rows = self._rows(await asyncio.wait_for(self.client.get_candles(sym, tf, count), 30), tf, now)
         if not fresh(rows, now) and hasattr(self.client, "_request_candles"):
@@ -144,6 +149,8 @@ class QuotexFeed:
             rows = self._rows(fetched, tf, now)
         if fresh(rows, int(time.time())):
             self.last_ok = time.time()
+            if tf >= 300 and rows[-1]["t"] == (now // tf) * tf - tf:
+                self._htf[(sym, tf, count)] = (now // tf, rows)
             return rows
         return []
 
