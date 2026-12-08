@@ -65,7 +65,7 @@ class Engine:
         for a in assets:
             if a not in eligible:
                 self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
-        assets = sorted(eligible, key=pay, reverse=True)[:12]
+        assets = sorted(eligible, key=pay, reverse=True)[:int(__import__("os").environ.get("MAX_SCAN_ASSETS", "12"))]
         sem = asyncio.Semaphore(config.CONCURRENCY)
         cands = []
 
