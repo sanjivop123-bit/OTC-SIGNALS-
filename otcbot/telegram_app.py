@@ -135,16 +135,25 @@ class App:
         await q.message.reply_text(await self._stats_text())
 
     async def history(self, u, c):
-        rows = await self.db.recent(10)
+        import time as _t
+        rows = await self.db.fetch("SELECT * FROM signals WHERE created_ts>=? ORDER BY id DESC LIMIT 60", int(_t.time()) - 86400)
         if not rows:
-            return await u.message.reply_text("No signals yet.")
-        await u.message.reply_text("\n".join(
-            f"#{r['id']} {r['asset']} {r['direction']} {r['score']}/6 → {r['result'] or 'pending'}" for r in rows))
+            return await u.message.reply_text("📜 Last 24 hours: no signals yet.")
+        ico = {"WIN": "✅", "LOSS": "❌", "DRAW": "➖"}
+        w = sum(r["result"] == "WIN" for r in rows)
+        l = sum(r["result"] == "LOSS" for r in rows)
+        head = f"📜 Last 24 hours\n✅ Win: {w}   ❌ Loss: {l}   📊 Total: {len(rows)}" + (f"   🎯 {100 * w / (w + l):.0f}%" if w + l else "")
+        await u.message.reply_text(head + "\n\n" + "\n".join(
+            f"{ico.get(r['result'], '⏳')} #{r['id']} {r['asset']} {r['direction']} {r['score']}/6" for r in rows))
+
+    async def scans_cmd(self, u, c):
+        e = self.engine
+        await u.message.reply_text(f"🔎 Scans: {e.scan_count}\n📡 Signals sent: {e.sig_count}\n" + await self._stats_text())
 
     async def help(self, u, c):
-        t = "/start /stop /stats /history /status"
+        t = "/start /stop /stats /history /status /scans"
         if self.is_admin(u.effective_user.id):
-            t += ("\nAdmin: /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, /backtest SYMBOL, "
+            t += ("\nAdmin: /startengine, /stopengine, /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, /backtest SYMBOL, "
                   "/users, /ban ID, /unban ID, /errors, /why, /token NEW")
         await u.message.reply_text(t)
 
@@ -191,6 +200,19 @@ class App:
             except Exception as ex:  # noqa
                 log.warning("Render env persist failed: %s", type(ex).__name__)
         await self.tg.bot.send_message(chat, "Token saved. Reconnecting... send /status in 30 seconds.")
+
+    @_adm
+    async def startengine(self, u, c):
+        self.engine.on = True
+        self.engine.paused_day = None
+        await self.engine.save()
+        await u.message.reply_text("▶️ Engine STARTED - scanning every minute.")
+
+    @_adm
+    async def stopengine(self, u, c):
+        self.engine.on = False
+        await self.engine.save()
+        await u.message.reply_text("⏹ Engine STOPPED.")
 
     @_adm
     async def engine_cmd(self, u, c):
@@ -271,7 +293,9 @@ class App:
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
                          ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("token", self.token), ("assets", self.assets),
                          ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
-                         ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("backtest", self.backtest_cmd)]:
+                         ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("backtest", self.backtest_cmd),
+                         ("scans", self.scans_cmd), ("startengine", self.startengine), ("stopengine", self.stopengine),
+                         ("start_engine", self.startengine), ("stop_engine", self.stopengine)]:
             app.add_handler(CommandHandler(name, fn))
         app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
         return app
