@@ -72,12 +72,15 @@ class Engine:
         async def one(a):
             async with sem:
                 try:
-                    c1 = await self.feed.candles(a, 60, 200)
+                    res = await asyncio.gather(self.feed.candles(a, 60, 200), self.feed.candles(a, 300, 120, max_age_candles=2),
+                                               self.feed.candles(a, 900, 120, max_age_candles=2), return_exceptions=True)
+                    for x in res:
+                        if isinstance(x, BaseException):
+                            raise x
+                    c1, c5, c15 = res
                     if not c1 or c1[-1]["t"] != entry_ts - 60:
                         self.last_reject[a] = "stale/missing 1M data"
                         return
-                    c5 = await self.feed.candles(a, 300, 120, max_age_candles=2)
-                    c15 = await self.feed.candles(a, 900, 120, max_age_candles=2)
                     if not c5 or not c15:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
