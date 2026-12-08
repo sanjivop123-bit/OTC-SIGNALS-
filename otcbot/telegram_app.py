@@ -1,6 +1,7 @@
 import asyncio
 import datetime as dt
 import json
+import os
 import logging
 import time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -178,6 +179,17 @@ class App:
         await self.db.set_setting("qx_ssid", ssid)
         await self.db.set_setting("qx_env", config.QX_SSID)
         self._err_ts.clear()
+        key, sid = os.getenv("RENDER_API_KEY"), os.getenv("RENDER_SERVICE_ID")
+        if key and sid:   # persist on Render so redeploys never ask for a new SSID (no redeploy is triggered by this)
+            def _put():
+                import urllib.request
+                rq = urllib.request.Request(f"https://api.render.com/v1/services/{sid}/env-vars/QX_SSID", data=json.dumps({"value": ssid}).encode(),
+                                            method="PUT", headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json"})
+                urllib.request.urlopen(rq, timeout=20).read()
+            try:
+                await asyncio.to_thread(_put)
+            except Exception as ex:  # noqa
+                log.warning("Render env persist failed: %s", type(ex).__name__)
         await self.tg.bot.send_message(chat, "Token saved. Reconnecting... send /status in 30 seconds.")
 
     @_adm
