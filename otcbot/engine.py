@@ -22,6 +22,9 @@ class Engine:
         self.last_scan = 0.0
         self.last_reject = {}
         self.bad_scans = 0            # consecutive scans where (almost) no asset delivered data
+        self.scan_count = 0
+        self.sig_count = 0
+        self.bad_until = {}           # assets that timed out -> skipped briefly so healthy assets get scanned
         self.good_seen = False        # at least one healthy scan since the last (re)connect
 
     async def load(self):
@@ -57,13 +60,14 @@ class Engine:
         if self.paused_day == today:
             return
         self.last_scan = time.time()
+        self.scan_count += 1
         assets = [a for a in self.feed.tradable() if not self.enabled or a in self.enabled]
         # Payout is rejected anyway, so do not download candles for assets below MIN_PAYOUT.
         # Fetching all ~40 assets every minute overloads the small Render instance (timeouts / stale data).
         pay = lambda a: self.feed.payout(a) or 0
-        eligible = [a for a in assets if pay(a) >= config.MIN_PAYOUT]
+        eligible = [a for a in assets if pay(a) >= config.MIN_PAYOUT and self.bad_until.get(a, 0) < time.time()]
         for a in assets:
-            if a not in eligible:
+            if a not in eligible and pay(a) < config.MIN_PAYOUT:
                 self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
         assets = sorted(eligible, key=pay, reverse=True)[:int(__import__("os").environ.get("MAX_SCAN_ASSETS", "12"))]
         sem = asyncio.Semaphore(config.CONCURRENCY)
@@ -92,6 +96,8 @@ class Engine:
                     raise
                 except Exception as e:  # noqa
                     self.last_reject[a] = f"error {type(e).__name__}"
+                    if isinstance(e, asyncio.TimeoutError):
+                        self.bad_until[a] = time.time() + 180
         await asyncio.gather(*(one(a) for a in assets))
         bad = sum(1 for a in assets if str(self.last_reject.get(a, "")).startswith(("stale/missing 1M", "error")))
         if assets and bad >= 0.8 * len(assets):
@@ -130,6 +136,7 @@ class Engine:
         text = formatter.format_signal(self.feed.name(asset), d.direction, d.passed, d.trend5, d.trend15, entry_ts)
         msgs = await self.send(text, asset, d.direction, rows, self.feed.name(asset), self.feed.payout(asset))
         await self.db.set_msgs(sid, msgs)
+        self.sig_count += 1
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
 
