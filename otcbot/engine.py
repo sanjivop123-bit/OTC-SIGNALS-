@@ -58,6 +58,14 @@ class Engine:
             return
         self.last_scan = time.time()
         assets = [a for a in self.feed.tradable() if not self.enabled or a in self.enabled]
+        # Payout is rejected anyway, so do not download candles for assets below MIN_PAYOUT.
+        # Fetching all ~40 assets every minute overloads the small Render instance (timeouts / stale data).
+        pay = lambda a: self.feed.payout(a) or 0
+        eligible = [a for a in assets if pay(a) >= config.MIN_PAYOUT]
+        for a in assets:
+            if a not in eligible:
+                self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
+        assets = sorted(eligible, key=pay, reverse=True)[:12]
         sem = asyncio.Semaphore(config.CONCURRENCY)
         cands = []
 
