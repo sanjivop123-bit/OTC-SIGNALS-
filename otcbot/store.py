@@ -85,8 +85,12 @@ class DB:
         await self.exec("UPDATE users SET banned=? WHERE chat_id=?", banned if self.pg else int(banned), chat_id)
 
     async def recipients(self):
-        return [r["chat_id"] for r in await self.fetch("SELECT chat_id FROM users WHERE subscribed=? AND banned=?",
-                                                       True if self.pg else 1, False if self.pg else 0)]
+        ids = [r["chat_id"] for r in await self.fetch("SELECT chat_id FROM users WHERE subscribed=? AND banned=?",
+                                                      True if self.pg else 1, False if self.pg else 0)]
+        for a in config.ADMINS:   # admins always receive signals (SQLite is wiped on every Render redeploy)
+            if a not in ids:
+                ids.append(a)
+        return ids
 
     async def user_count(self):
         return (await self.fetch("SELECT COUNT(*) AS n FROM users"))[0]["n"]
