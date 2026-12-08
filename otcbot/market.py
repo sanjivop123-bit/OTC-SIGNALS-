@@ -145,11 +145,15 @@ class QuotexFeed:
             if hit and hit[0] == int(time.time()) // tf:
                 return hit[1]
         now = int(time.time())
-        rows = self._rows(await asyncio.wait_for(self.client.get_candles(sym, tf, count), 30), tf, now)
+        try:
+            raw = await asyncio.wait_for(self.client.get_candles(sym, tf, count), 12)
+        except asyncio.TimeoutError:   # one fast retry instead of failing the whole asset
+            raw = await asyncio.wait_for(self.client.get_candles(sym, tf, count), 12)
+        rows = self._rows(raw, tf, now)
         if not fresh(rows, now) and hasattr(self.client, "_request_candles"):
             # cache may be stale: force one network request
             now = int(time.time())
-            fetched = await asyncio.wait_for(self.client._request_candles(sym, tf, count, None), 30)
+            fetched = await asyncio.wait_for(self.client._request_candles(sym, tf, count, None), 15)
             rows = self._rows(fetched, tf, now)
         if fresh(rows, int(time.time())):
             self.last_ok = time.time()
