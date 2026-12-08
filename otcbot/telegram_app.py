@@ -37,10 +37,17 @@ class App:
             except Exception:
                 pass
 
-    async def broadcast(self, text, asset=None, direction=None):
+    async def broadcast(self, text, asset=None, direction=None, rows=None, name=None, payout=None):
         msgs = []
         png = None
-        if asset and direction:
+        if rows and direction:
+            try:
+                from . import chart
+                title = f"{name or asset} ({int(payout)}%) | TF: M1" if payout else f"{name or asset} | TF: M1"
+                png = chart.make_chart(rows, title, direction)
+            except Exception as ex:  # noqa
+                log.warning("chart failed: %s", ex)
+        if png is None and asset and direction:
             try:
                 from . import card
                 png = card.make(asset, direction)

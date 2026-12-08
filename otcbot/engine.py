@@ -84,7 +84,7 @@ class Engine:
                     d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
                     self.last_reject[a] = d.reject or "signal"
                     if d.direction != "WAIT":
-                        cands.append((a, d, c1[-1]["c"]))
+                        cands.append((a, d, c1[-1]["c"], c1[-70:]))
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa
@@ -102,7 +102,7 @@ class Engine:
             self.bad_scans, self.good_seen = 0, True
         cands.sort(key=lambda x: (x[1].score, x[1].adx), reverse=True)
         sent = 0
-        for a, d, price in cands:
+        for a, d, price, rows in cands:
             if sent >= config.MAX_SIGNALS_PER_SCAN:
                 break
             key = (a, d.candle_t)
@@ -111,21 +111,21 @@ class Engine:
             if time.time() - entry_ts > config.MAX_SIGNAL_DELAY_SEC:
                 log.info("Dropping delayed signal %s", a)
                 continue
-            await self.publish(a, d, price, entry_ts)
+            await self.publish(a, d, price, entry_ts, rows)
             self.seen.add(key)
             self.last_sig[a] = time.time()
             sent += 1
         if len(self.seen) > 5000:
             self.seen = set(list(self.seen)[-2000:])
 
-    async def publish(self, asset, d, price, entry_ts):
+    async def publish(self, asset, d, price, entry_ts, rows=None):
         sid = await self.db.add_signal({
             "asset": asset, "direction": d.direction, "score": d.score, "created_ts": int(time.time()),
             "entry_ts": entry_ts, "expiry_ts": entry_ts + config.EXPIRY_SEC, "signal_price": price,
             "payout": self.feed.payout(asset),
             "analysis": {"passed": d.passed, "adx": round(d.adx, 1), "rsi": round(d.rsi, 1), "t5": d.trend5, "t15": d.trend15}})
-        text = formatter.format_signal(asset, d.direction, d.passed, d.trend5, d.score)
-        msgs = await self.send(text, asset, d.direction)
+        text = formatter.format_signal(self.feed.name(asset), d.direction, d.passed, d.trend5, d.trend15, entry_ts)
+        msgs = await self.send(text, asset, d.direction, rows, self.feed.name(asset), self.feed.payout(asset))
         await self.db.set_msgs(sid, msgs)
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
@@ -162,7 +162,7 @@ class Engine:
             e, x, res = out
             await self.db.set_result(sid, e, x, res)
             if msgs and d:
-                txt = formatter.format_signal(asset, direction, d.passed, d.trend5, d.score, res)
+                txt = formatter.format_signal(self.feed.name(asset), direction, d.passed, d.trend5, d.trend15, entry_ts, res)
                 for chat_id, mid in msgs:
                     await self.edit(chat_id, mid, txt)
             await self.after_result()
@@ -183,7 +183,7 @@ class Engine:
                 try:
                     an = json.loads(s.get("analysis") or "{}")
                     msgs = json.loads(s.get("msgs") or "[]")
-                    txt = formatter.format_signal(s["asset"], s["direction"], an.get("passed", []), an.get("t5", "Neutral"), s["score"], out[2])
+                    txt = formatter.format_signal(self.feed.name(s["asset"]), s["direction"], an.get("passed", []), an.get("t5", "Neutral"), an.get("t15", "Neutral"), s["entry_ts"], out[2])
                     for chat_id, mid in msgs:
                         await self.edit(chat_id, mid, txt)
                 except Exception:

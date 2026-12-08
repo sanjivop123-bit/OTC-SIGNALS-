@@ -29,14 +29,18 @@ def test_no_lookahead_in_indicators():
 
 def test_expiry_is_fixed_two_minutes():
     assert config.EXPIRY_SEC == 120
-    assert "Expiry: 2 Minutes" in formatter.format_signal("EURUSD_otc", "CALL", ["EMA", "RSI"], "Bullish", 5)
+    assert "Expiry: 2 Minutes" in formatter.format_signal("USD/EGP (OTC)", "PUT", ["EMA"], "Bearish", "Bearish", 1_700_000_000)
 
 
 def test_formatter_layout():
-    t = formatter.format_signal("EURUSD_otc", "PUT", ["EMA", "RSI", "MACD", "MTF"], "Bearish", 5)
-    assert "🔴 PUT ↓" in t and "Asset: EUR/USD OTC" in t and "Analysis: EMA + RSI + MACD" in t
-    assert t.endswith("Status: Awaiting validation")
-    assert formatter.format_signal("EURUSD_otc", "CALL", [], "Bullish", 5, "WIN").endswith("✅ WIN")
+    t = formatter.format_signal("USD/EGP (OTC)", "PUT", ["EMA", "RSI", "MACD", "MTF"], "Bearish", "Bearish", 1_700_000_000)
+    assert "Asset: USD/EGP (OTC)" in t and "Signal: 🔴 PUT" in t and "Entry Time:" in t and "Result" not in t
+    assert "✅ WIN" in formatter.format_signal("X", "CALL", [], "Bullish", "Bullish", 1_700_000_000, "WIN")
+
+
+def test_chart_renders():
+    from otcbot import chart
+    assert chart.make_chart(make(80), "EUR/USD (OTC) (85%) | TF: M1", "CALL")[:4] == b"\x89PNG"
 
 
 def test_wait_on_insufficient_data():

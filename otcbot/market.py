@@ -112,12 +112,16 @@ class QuotexFeed:
         otc = {}
         for sym, info in raw.items():
             if str(sym).lower().endswith("_otc") and info.get("is_otc"):
-                otc[sym] = {"open": bool(info.get("is_open")), "payout": info.get("payout") or 0}
+                otc[sym] = {"open": bool(info.get("is_open")), "payout": info.get("payout") or 0, "name": str(info.get("name") or sym)}
         if otc:
             self.assets, self.assets_ts = otc, time.time()
 
     def tradable(self) -> List[str]:
         return sorted(s for s, i in self.assets.items() if i["open"] and i["payout"] > 0)
+
+    def name(self, sym) -> str:
+        """Quotex's own display name for the asset (as shown on the platform)."""
+        return (self.assets.get(sym) or {}).get("name") or sym
 
     def payout(self, sym) -> Optional[float]:
         i = self.assets.get(sym)
