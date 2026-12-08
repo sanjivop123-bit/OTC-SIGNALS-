@@ -158,6 +158,19 @@ class QuotexFeed:
         now = int(time.time())
         return self._rows(await asyncio.wait_for(self.client.get_candles(sym, tf, count), 60), tf, now)
 
+    async def fresh_history(self, sym: str, tf: int, count: int) -> List[dict]:
+        """Closed candles straight from the broker (bypasses the library cache, which can be stale)."""
+        now = int(time.time())
+        rows: List[dict] = []
+        if hasattr(self.client, "_request_candles"):
+            try:
+                rows = self._rows(await asyncio.wait_for(self.client._request_candles(sym, tf, count, None), 40), tf, now)
+            except Exception as ex:  # noqa
+                log.debug("fresh_history network request failed: %s", ex)
+        if not rows:
+            rows = await self.history(sym, tf, count)
+        return rows
+
     async def close(self):
         self._stop = True
         if self.client:

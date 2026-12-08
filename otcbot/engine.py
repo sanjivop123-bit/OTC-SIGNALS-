@@ -132,7 +132,7 @@ class Engine:
 
     async def settle(self, asset, direction, entry_ts, count=30):
         """entry = open of the candle starting at entry_ts; expiry = close of the candle starting at entry_ts+60."""
-        rows = await self.feed.history(asset, 60, count)
+        rows = await self.feed.fresh_history(asset, 60, count)
         by_t = {r["t"]: r for r in rows}
         a, b = by_t.get(entry_ts), by_t.get(entry_ts + 60)
         if not a or not b:
@@ -173,11 +173,22 @@ class Engine:
             await self.db.log_error("tracker", e)
 
     async def resolve_pending(self):
+        import json
         for s in await self.db.pending():
             try:
                 out = await self.settle(s["asset"], s["direction"], s["entry_ts"], count=300)
-                if out:
-                    await self.db.set_result(s["id"], *out)
+                if not out:
+                    continue
+                await self.db.set_result(s["id"], *out)
+                try:
+                    an = json.loads(s.get("analysis") or "{}")
+                    msgs = json.loads(s.get("msgs") or "[]")
+                    txt = formatter.format_signal(s["asset"], s["direction"], an.get("passed", []), an.get("t5", "Neutral"), s["score"], out[2])
+                    for chat_id, mid in msgs:
+                        await self.edit(chat_id, mid, txt)
+                except Exception:
+                    pass
+                await self.after_result()
             except Exception:
                 pass
 

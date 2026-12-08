@@ -77,7 +77,7 @@ class App:
             self.feed.ssid = saved
         application.create_task(self.feed.supervise())
         application.create_task(self.engine.run())
-        application.create_task(self._startup_resolve())
+        application.create_task(self._pending_loop())
         if not config.QX_SSID:
             await self.notify_admin("config", "QX_SSID is not set - no market data, no signals.")
         log.info("Started. DB=%s admins=%d", "postgres" if self.db.pg else "sqlite", len(config.ADMINS))
@@ -86,6 +86,16 @@ class App:
         await asyncio.sleep(30)
         if self.feed.connected:
             await self.engine.resolve_pending()
+
+    async def _pending_loop(self):
+        await asyncio.sleep(30)
+        while True:
+            try:
+                if self.feed.connected:
+                    await self.engine.resolve_pending()
+            except Exception as ex:  # noqa
+                log.debug("pending loop: %s", ex)
+            await asyncio.sleep(180)
 
     async def post_shutdown(self, application):
         await self.feed.close()
