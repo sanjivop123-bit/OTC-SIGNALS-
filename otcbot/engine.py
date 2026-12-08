@@ -21,6 +21,8 @@ class Engine:
         self.paused_day = None
         self.last_scan = 0.0
         self.last_reject = {}
+        self.bad_scans = 0            # consecutive scans where (almost) no asset delivered data
+        self.good_seen = False        # at least one healthy scan since the last (re)connect
 
     async def load(self):
         v = await self.db.get_setting("enabled_assets", "")
@@ -80,6 +82,16 @@ class Engine:
                 except Exception as e:  # noqa
                     self.last_reject[a] = f"error {type(e).__name__}"
         await asyncio.gather(*(one(a) for a in assets))
+        bad = sum(1 for a in assets if str(self.last_reject.get(a, "")).startswith(("stale/missing 1M", "error")))
+        if assets and bad >= 0.8 * len(assets):
+            self.bad_scans += 1
+            if self.bad_scans >= (6 if self.good_seen else 15):   # websocket says "connected" but delivers no data -> reconnect
+                log.warning("Feed delivers no data (%d/%d assets) - forcing reconnect", bad, len(assets))
+                self.bad_scans, self.good_seen = 0, False
+                self.feed.set_ssid(self.feed.ssid)
+                return
+        else:
+            self.bad_scans, self.good_seen = 0, True
         cands.sort(key=lambda x: (x[1].score, x[1].adx), reverse=True)
         sent = 0
         for a, d, price in cands:
