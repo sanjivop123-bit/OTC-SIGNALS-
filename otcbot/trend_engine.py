@@ -26,6 +26,8 @@ MAX_DELAY = _i('TREND_MAX_DELAY_SEC', 35)
 CONC = max(1, min(6, _i('TREND_CONCURRENCY', 4)))
 OFFSET = _i('TREND_OFFSET_SEC', 6)
 MAX_PER_SCAN = _i('TREND_MAX_PER_SCAN', 8)
+MAX_ASSETS = max(1, _i('TREND_MAX_ASSETS', 8))  # top payout assets per scan
+FETCH_TIMEOUT = max(5, _i('TREND_FETCH_TIMEOUT_SEC', 12))
 HEADER = os.getenv('TREND_HEADER', 'OTC TREND SIGNALS')
 TZ_LABEL = os.getenv('TZ_LABEL', 'IST')
 
@@ -119,10 +121,10 @@ class TrendEngine:
         self.sig_count = 0
 
     async def _fetch(self, sym, entry_ts):
-        raw = await asyncio.wait_for(self.feed.client.get_candles(sym, 60, 100), 8)
+        raw = await asyncio.wait_for(self.feed.client.get_candles(sym, 60, 100), FETCH_TIMEOUT)
         rows = self.feed._rows(raw, 60, int(time.time()))
         if (not rows or rows[-1]['t'] != entry_ts - 60) and hasattr(self.feed.client, '_request_candles'):
-            raw = await asyncio.wait_for(self.feed.client._request_candles(sym, 60, 100, None), 8)
+            raw = await asyncio.wait_for(self.feed.client._request_candles(sym, 60, 100, None), FETCH_TIMEOUT)
             rows = self.feed._rows(raw, 60, int(time.time()))
         if not rows or rows[-1]['t'] != entry_ts - 60:
             return []
@@ -145,6 +147,8 @@ class TrendEngine:
         now = time.time()
         assets = [a for a in self.feed.tradable() if self.bad_until.get(a, 0) < now]
         assets.sort(key=lambda a: self.feed.payout(a) or 0, reverse=True)
+        assets = assets[:MAX_ASSETS]
+        self.last_reject = {}
         sem = asyncio.Semaphore(CONC)
         sent = [0]
 
