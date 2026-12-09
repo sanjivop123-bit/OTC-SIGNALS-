@@ -4,7 +4,11 @@ import asyncio
 import datetime as dt
 import logging
 import time
-from . import config, strategy, formatter
+import json
+import os
+from . import config, strategy, formatter, analysis
+
+V2_MODE = os.getenv("ENGINE_V2", "off").strip().lower()   # off | shadow | live
 
 log = logging.getLogger("engine")
 
@@ -89,6 +93,17 @@ class Engine:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
                     d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
+                    if V2_MODE in ("shadow", "live"):
+                        try:
+                            v2 = analysis.analyse_v2(c1, c5, c15)
+                            vk = ("v2", a, int(c1[-1]["t"]))
+                            if v2.direction != "WAIT" and vk not in self.seen:
+                                self.seen.add(vk)
+                                asyncio.create_task(self.v2_track(a, v2, entry_ts))
+                            if V2_MODE == "live" and d.direction != "WAIT" and v2.direction != d.direction:
+                                d.direction, d.reject = "WAIT", "v2: " + (v2.reject or "direction mismatch")
+                        except Exception as ex:  # noqa
+                            log.warning("v2 analysis failed: %s", ex)
                     self.last_reject[a] = d.reject or "signal"
                     if d.direction != "WAIT":
                         cands.append((a, d, c1[-1]["c"], c1[-70:]))
@@ -139,6 +154,33 @@ class Engine:
         self.sig_count += 1
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
+
+    async def v2_track(self, asset, v2, entry_ts):
+        """Shadow tracking: settle a V2 signal like a real one and keep win/loss tallies in settings (nothing is sent to users)."""
+        try:
+            await asyncio.sleep(max(0, entry_ts + config.EXPIRY_SEC + 4 - time.time()))
+            out = None
+            for _ in range(8):
+                try:
+                    out = await self.settle(asset, v2.direction, entry_ts)
+                except Exception:  # noqa
+                    out = None
+                if out:
+                    break
+                await asyncio.sleep(5)
+            if not out:
+                return
+            res = out[2]
+            st = json.loads(await self.db.get_setting("v2_stats", "{}") or "{}")
+            for k in ("all", asset):
+                s = st.setdefault(k, {"WIN": 0, "LOSS": 0, "DRAW": 0})
+                s[res] = s.get(res, 0) + 1
+            await self.db.set_setting("v2_stats", json.dumps(st))
+            log.info("V2 %s %s %s %s (all=%s)", V2_MODE, asset, v2.direction, res, st["all"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa
+            log.exception("v2_track failed")
 
     async def settle(self, asset, direction, entry_ts, count=30):
         """entry = open of the candle starting at entry_ts; expiry = close of the candle starting at entry_ts+60."""
