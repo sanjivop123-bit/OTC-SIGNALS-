@@ -29,10 +29,7 @@ class TrendEngine2(te.TrendEngine):
     async def _send(self, caption, asset, direction, rows, name, pay):
         entry = rows[-1]['t'] + 60 + LEAD
         msgs = await self.app.broadcast(caption, asset, direction, rows, name, pay)
-        try:
-            score = int(caption.split('Strength: ')[1].split('/')[0])
-        except Exception:  # noqa
-            score = 0
+        score = int(getattr(self, 'scores', {}).get(asset, 0))
         k = '%s|%d' % (asset, entry)
         try:
             await self.app.db.exec('INSERT INTO trend_signals(k,asset,direction,score,created_ts,entry_ts) VALUES(?,?,?,?,?,?)',
@@ -59,7 +56,7 @@ class TrendEngine2(te.TrendEngine):
             res = out[2]
             await self.app.db.exec('UPDATE trend_signals SET result=? WHERE k=?', res, k)
             lines = caption.split(NL)
-            txt = NL.join(lines[:-2] + ['📌 Result: ' + STATUS[res]] + lines[-2:])
+            txt = NL.join(lines + ['📌 Result: ' + STATUS[res]])
             for chat_id, mid in msgs or []:
                 await self.app.edit(chat_id, mid, txt)
         except asyncio.CancelledError:
