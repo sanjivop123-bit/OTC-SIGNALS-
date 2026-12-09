@@ -11,22 +11,20 @@ def tstr(ts: int) -> str:
 
 def analysis_text(direction: str, passed, t5: str, t15: str) -> str:
     bull = direction == "CALL"
-    w = "bullish" if bull else "bearish"
     parts = []
     if "EMA" in passed:
-        parts.append(f"EMA 9/21/50 are stacked {w}")
-    if "RSI" in passed:
-        parts.append("RSI momentum is " + ("rising" if bull else "falling"))
+        parts.append("EMA 9/21/50 stacked " + ("bullish" if bull else "bearish"))
     if "MACD" in passed:
-        parts.append("MACD is " + ("above" if bull else "below") + " its signal line")
+        parts.append("MACD " + ("rising" if bull else "falling"))
+    if "RSI" in passed:
+        parts.append("RSI " + ("rising" if bull else "falling"))
     if "ADX" in passed:
-        parts.append("ADX confirms a strong trend")
+        parts.append("ADX strong")
     if "Candle" in passed:
-        parts.append("the latest candle confirms the move")
-    s = "; ".join(parts) or "Multiple indicators agree"
+        parts.append("candle confirms")
     if "MTF" in passed:
-        s += f". 5M ({t5}) and 15M ({t15}) trends agree"
-    return s[0].upper() + s[1:] + "."
+        parts.append(f"5M trend {t5}, 15M trend {t15}")
+    return ", ".join(parts) or "Multiple indicators agree"
 
 
 def format_signal(name: str, direction: str, passed, t5: str, t15: str, entry_ts: int, result=None) -> str:
