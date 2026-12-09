@@ -44,7 +44,7 @@ class App:
         if rows and direction:
             try:
                 from . import chart
-                title = f"{name or asset} ({int(payout)}%) | TF: M1" if payout else f"{name or asset} | TF: M1"
+                title = f"{name or asset} 1M {os.getenv('TZ_LABEL', 'IST')}"
                 png = chart.make_chart(rows, title, direction)
             except Exception as ex:  # noqa
                 log.warning("chart failed: %s", ex)
@@ -57,9 +57,9 @@ class App:
         for uid in await self.db.recipients():
             try:
                 if png:
-                    m = await self.tg.bot.send_photo(uid, png, caption=text)
+                    m = await self.tg.bot.send_photo(uid, png, caption=text, reply_markup=self.stop_kb())
                 else:
-                    m = await self.tg.bot.send_message(uid, text)
+                    m = await self.tg.bot.send_message(uid, text, reply_markup=self.stop_kb())
                 msgs.append([uid, m.message_id])
             except Exception as e:  # noqa
                 log.info("send to %s failed: %s", uid, type(e).__name__)
@@ -68,10 +68,10 @@ class App:
 
     async def edit(self, chat_id, mid, text):
         try:
-            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=text)
+            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=text, reply_markup=self.stop_kb())
         except Exception:
             try:
-                await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid)
+                await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid, reply_markup=self.stop_kb())
             except Exception:
                 pass
 
@@ -114,6 +114,15 @@ class App:
         kb = InlineKeyboardMarkup([[InlineKeyboardButton("📊 Stats", callback_data="stats")]])
         await u.message.reply_text("Welcome. You are subscribed to OTC signals (2-minute expiry).\n"
                                    "No signal is guaranteed. /stop to unsubscribe, /stats for results, /history for recent signals.", reply_markup=kb)
+
+    @staticmethod
+    def stop_kb():
+        return InlineKeyboardMarkup([[InlineKeyboardButton("🔕 Stop signals", callback_data="stopsig")]])
+
+    async def stop_cb(self, u, c):
+        q = u.callback_query
+        await self.db.upsert_user(q.from_user.id, q.from_user.username, False)
+        await q.answer("Signals stopped. Send /start to resume.", show_alert=True)
 
     async def stop(self, u, c):
         await self.db.upsert_user(u.effective_user.id, u.effective_user.username, False)
@@ -298,4 +307,5 @@ class App:
                          ("start_engine", self.startengine), ("stop_engine", self.stopengine)]:
             app.add_handler(CommandHandler(name, fn))
         app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
+        app.add_handler(CallbackQueryHandler(self.stop_cb, pattern="^stopsig$"))
         return app
