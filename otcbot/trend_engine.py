@@ -105,12 +105,24 @@ def evaluate(c):
         add(-1, 'recent candles make lower highs and lower lows')
     side = 1 if score >= 0 else -1
     trend_ok = (e21 > e50) == (side == 1)
+    short = []
+    if (e9 > e21) == (side == 1):
+        short.append('EMA 9 above EMA 21' if side == 1 else 'EMA 9 below EMA 21')
+    if h > 0 and h > hp and side == 1:
+        short.append('MACD rising')
+    elif h < 0 and h < hp and side == -1:
+        short.append('MACD falling')
+    short.append('RSI %.0f' % r)
+    if (price > e21) == (side == 1):
+        short.append('price above EMA 21' if side == 1 else 'price below EMA 21')
+    if trend_ok:
+        short.append('trend up' if side == 1 else 'trend down')
     parts = pro[side][:4]
     head = 'Short-term momentum looks bullish: ' if side == 1 else 'Short-term momentum looks bearish: '
     text = (head + ', '.join(parts) + '.') if parts else 'Indicators are mixed.'
     if trend_ok:
         text += ' The 21/50 EMA trend is aligned with the signal.'
-    return {'score': abs(score), 'direction': 'CALL' if side == 1 else 'PUT', 'flat': flat, 'trend_ok': trend_ok, 'analysis': text}
+    return {'score': abs(score), 'direction': 'CALL' if side == 1 else 'PUT', 'flat': flat, 'trend_ok': trend_ok, 'analysis': text, 'short': ', '.join(short)}
 
 
 class TrendEngine:
@@ -118,6 +130,7 @@ class TrendEngine:
         self.feed, self.send, self.engine = feed, send, engine
         self.seen, self.last_sig, self.bad_until, self.last_reject = set(), {}, {}, {}
         self.scan_count = 0
+        self.scores = {}
         self.sig_count = 0
 
     async def _fetch(self, sym, entry_ts):
@@ -133,13 +146,8 @@ class TrendEngine:
     def _caption(self, name, res, entry_ts, payout):
         bar = '━' * 22
         sig = '🟢 CALL' if res['direction'] == 'CALL' else '🔴 PUT'
-        lines = ['🔷 ' + HEADER, bar, '📊 Asset: ' + name, '⏱ Timeframe: 1 Minute',
-                 '🕐 Entry Time: %s %s' % (tstr(entry_ts), TZ_LABEL), '⏳ Expiry: 2 Minutes', '🎯 Signal: ' + sig,
-                 '💪 Strength: %d/5' % res['score']]
-        if payout:
-            lines.append('💰 Payout: %d%%' % int(payout))
-        lines += ['🧠 AI Analysis: ' + res['analysis'], bar,
-                  '⚠️ Trade responsibly. No signal is guaranteed and you can lose your money. Prices can differ slightly from your broker.']
+        lines = ['🔷 ' + HEADER, bar, '📊 Asset: ' + name, '🕐 Entry Time: ' + tstr(entry_ts), '⏳ Expiry: 2 Minutes',
+                 '🎯 Signal: ' + sig, '🧠 AI Analysis: ' + res.get('short', res['analysis'])]
         return NL.join(lines)
 
     async def scan(self, entry_ts):
@@ -192,6 +200,7 @@ class TrendEngine:
             if sent[0] >= MAX_PER_SCAN or time.time() - entry_ts > MAX_DELAY:
                 self.last_reject[a] = 'cap/late'
                 return
+            self.scores[a] = res['score']
             self.seen.add(key)
             self.last_sig[a] = time.time()
             sent[0] += 1
