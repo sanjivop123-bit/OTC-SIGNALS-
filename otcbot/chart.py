@@ -27,7 +27,7 @@ def _fmt(v):
 def make_chart(rows, title: str, direction: str) -> bytes:
     rows = rows[-70:]
     W, H = 1000, 560
-    img = Image.new("RGB", (W, H), (8, 10, 22))
+    img = Image.new("RGB", (W, H), (255, 255, 255))
     d = ImageDraw.Draw(img)
     L, T, R, B = 20, 62, 880, 505
     hi, lo = max(r["h"] for r in rows), min(r["l"] for r in rows)
@@ -40,14 +40,14 @@ def make_chart(rows, title: str, direction: str) -> bytes:
     fs, ft = _font(15), _font(21)
     up = direction == "CALL"
     accent = (34, 197, 94) if up else (239, 68, 68)
-    d.rectangle([0, 0, W, 44], fill=(16, 20, 36))
-    d.text((L, 22), title, font=ft, fill=(225, 230, 245), anchor="lm")
-    d.text((W - 24, 22), "CALL" if up else "PUT", font=_font(22, True), fill=accent, anchor="rm")
+    d.rectangle([0, 0, W, 44], fill=(235, 238, 245))
+    d.text((L, 22), title, font=ft, fill=(0, 0, 0), anchor="lm")
+    d.text((W - 24, 22), "CALL" if up else "PUT", font=_font(22, True), fill=(0, 0, 0), anchor="rm")
     for i in range(9):
         v = lo + (hi - lo) * i / 8
         yy = y(v)
-        d.line([(L, yy), (R, yy)], fill=(22, 26, 44), width=1)
-        d.text((R + 10, yy), _fmt(v), font=fs, fill=(150, 158, 185), anchor="lm")
+        d.line([(L, yy), (R, yy)], fill=(225, 228, 235), width=1)
+        d.text((R + 10, yy), _fmt(v), font=fs, fill=(0, 0, 0), anchor="lm")
     n = len(rows)
     step = (R - L) / n
     bw = max(2, step * 0.62)
@@ -61,7 +61,7 @@ def make_chart(rows, title: str, direction: str) -> bytes:
         d.rectangle([cx - bw / 2, y1, cx + bw / 2, y2], fill=col)
         if k % 10 == 0:
             ts = dt.datetime.utcfromtimestamp(r["t"] + config.TZ_OFFSET_MIN * 60).strftime("%H:%M")
-            d.text((cx, B + 18), ts, font=fs, fill=(150, 158, 185), anchor="mm")
+            d.text((cx, B + 18), ts, font=fs, fill=(0, 0, 0), anchor="mm")
     last = rows[-1]
     cx = L + step * (n - 0.5)
     ly = y(last["c"])
@@ -71,7 +71,7 @@ def make_chart(rows, title: str, direction: str) -> bytes:
         d.line([(x, ly), (min(x + 6, R), ly)], fill=tag, width=1)
         x += 11
     d.rectangle([R + 2, ly - 11, W - 6, ly + 11], fill=tag)
-    d.text((R + 8, ly), _fmt(last["c"]), font=fs, fill=(255, 255, 255), anchor="lm")
+    d.text((R + 8, ly), _fmt(last["c"]), font=fs, fill=(0, 0, 0), anchor="lm")
     if up:
         ty = y(last["l"]) + 16
         pts = [(cx, ty - 12), (cx - 9, ty + 6), (cx + 9, ty + 6)]
