@@ -52,16 +52,12 @@ def main():
         raise SystemExit('TELEGRAM_BOT_TOKEN is not set')
     from otcbot.telegram_app import App
     try:   # entry lead time + separate trend stream + /result (original engine logic is not rewritten)
-        from otcbot import trend_results, trend_tuning
+        from otcbot import result_view, trend_results, trend_tuning
         trend_tuning.apply()
+        result_view.apply()
         trend_results.install()
     except Exception as ex:  # noqa
         log.warning('trend stream not installed: %s', ex)
-    try:   # live tick -> 1M candles: scans read candles from memory instead of slow broker requests
-        from otcbot import tickfeed
-        tickfeed.apply()
-    except Exception as ex:  # noqa
-        log.warning('tickfeed not installed: %s', ex)
     APP = App()
     APP.build().run_polling(drop_pending_updates=True)
 
