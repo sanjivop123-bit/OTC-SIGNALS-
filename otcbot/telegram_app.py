@@ -57,9 +57,9 @@ class App:
         for uid in await self.db.recipients():
             try:
                 if png:
-                    m = await self.tg.bot.send_photo(uid, png, caption=text, reply_markup=self.stop_kb())
+                    m = await self.tg.bot.send_photo(uid, png, caption=_bold(text), reply_markup=self.stop_kb())
                 else:
-                    m = await self.tg.bot.send_message(uid, text, reply_markup=self.stop_kb())
+                    m = await self.tg.bot.send_message(uid, _bold(text), reply_markup=self.stop_kb())
                 msgs.append([uid, m.message_id])
             except Exception as e:  # noqa
                 log.info("send to %s failed: %s", uid, type(e).__name__)
@@ -68,7 +68,7 @@ class App:
 
     async def edit(self, chat_id, mid, text):
         try:
-            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=text, reply_markup=self.stop_kb())
+            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=_bold(text), reply_markup=self.stop_kb())
         except Exception:
             try:
                 await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid, reply_markup=self.stop_kb())
@@ -309,3 +309,19 @@ class App:
         app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
         app.add_handler(CallbackQueryHandler(self.stop_cb, pattern="^stopsig$"))
         return app
+
+
+def _bold(text: str) -> str:
+    """Bold look for plain-text Telegram messages (Unicode sans-serif bold); emojis/punctuation unchanged."""
+    out = []
+    for ch in str(text):
+        o = ord(ch)
+        if 65 <= o <= 90:
+            out.append(chr(0x1D5D4 + o - 65))
+        elif 97 <= o <= 122:
+            out.append(chr(0x1D5EE + o - 97))
+        elif 48 <= o <= 57:
+            out.append(chr(0x1D7EC + o - 48))
+        else:
+            out.append(ch)
+    return "".join(out)
