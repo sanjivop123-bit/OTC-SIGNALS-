@@ -57,6 +57,11 @@ def main():
         trend_results.install()
     except Exception as ex:  # noqa
         log.warning('trend stream not installed: %s', ex)
+    try:   # live tick -> 1M candles: scans read candles from memory instead of slow broker requests
+        from otcbot import tickfeed
+        tickfeed.apply()
+    except Exception as ex:  # noqa
+        log.warning('tickfeed not installed: %s', ex)
     APP = App()
     APP.build().run_polling(drop_pending_updates=True)
 
