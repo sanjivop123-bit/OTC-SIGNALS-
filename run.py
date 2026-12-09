@@ -52,7 +52,8 @@ def main():
         raise SystemExit('TELEGRAM_BOT_TOKEN is not set')
     from otcbot.telegram_app import App
     try:   # entry lead time + separate trend stream + /result (original engine logic is not rewritten)
-        from otcbot import trend_results
+        from otcbot import trend_results, trend_tuning
+        trend_tuning.apply()
         trend_results.install()
     except Exception as ex:  # noqa
         log.warning('trend stream not installed: %s', ex)
