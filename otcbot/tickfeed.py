@@ -231,4 +231,81 @@ def apply():
 
     F.refresh_assets = refresh_assets
     F.candles = candles
+    try:
+        apply_settle()
+    except Exception as ex:  # noqa
+        log.warning('settle layer not installed: %s', ex)
     log.info('tickfeed installed')
+
+
+def _verdict(e, x, direction):
+    if abs(x - e) <= 1e-9 * max(1.0, abs(e)):
+        return e, x, 'DRAW'
+    return e, x, ('WIN' if ((x > e) == (direction == 'CALL')) else 'LOSS')
+
+
+async def _resolve_loop(tr_engine):
+    """Settle trend signals that never got a result (tracker lost on restart / slow broker). Never edits Telegram."""
+    tried = {}
+    while True:
+        await asyncio.sleep(90)
+        try:
+            feed, app = tr_engine.feed, tr_engine.app
+            if not feed.connected:
+                continue
+            now = int(time.time())
+            rows = await app.db.fetch('SELECT k, asset, direction, entry_ts FROM trend_signals WHERE result IS NULL AND entry_ts < ? ORDER BY entry_ts DESC LIMIT 600', now - 300)
+            per = {}
+            for r in rows:
+                per.setdefault(r['asset'], []).append(r)
+            done = 0
+            for asset, items in per.items():
+                if time.time() - tried.get(asset, 0) < 600:
+                    continue
+                if done >= 5:
+                    break
+                tried[asset] = time.time()
+                done += 1
+                try:
+                    hist = await feed.fresh_history(asset, 60, 600)
+                except Exception:  # noqa
+                    continue
+                by_t = {h['t']: h for h in hist}
+                n = 0
+                for r in items:
+                    a, b = by_t.get(r['entry_ts']), by_t.get(r['entry_ts'] + 60)
+                    if a and b:
+                        res = _verdict(a['o'], b['c'], r['direction'])[2]
+                        await app.db.exec('UPDATE trend_signals SET result=? WHERE k=?', res, r['k'])
+                        n += 1
+                if n:
+                    log.info('tickfeed: settled %d old trend signals for %s', n, asset)
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:  # noqa
+            log.warning('resolve loop error: %s', type(ex).__name__)
+
+
+def apply_settle():
+    from .engine import Engine
+    orig_settle = Engine.settle
+
+    async def settle(self, asset, direction, entry_ts, count=30):
+        by_t = {r['t']: r for r in ST.closed(asset, time.time())}
+        a, b = by_t.get(entry_ts), by_t.get(entry_ts + 60)
+        if a and b:
+            return _verdict(a['o'], b['c'], direction)
+        return await orig_settle(self, asset, direction, entry_ts, count)
+
+    Engine.settle = settle
+    try:
+        from . import trend_results as tr
+        orig_run = tr.TrendEngine2.run
+
+        async def run(self):
+            asyncio.ensure_future(_resolve_loop(self))
+            return await orig_run(self)
+
+        tr.TrendEngine2.run = run
+    except Exception as ex:  # noqa
+        log.warning('resolve loop not installed: %s', ex)
