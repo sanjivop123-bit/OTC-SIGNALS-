@@ -67,13 +67,21 @@ class App:
         return msgs
 
     async def edit(self, chat_id, mid, text):
+        cap = _bold(text)
+        if len(cap.encode('utf-16-le')) // 2 > 1000:   # bold letters count double; keep under Telegram's 1024 caption limit
+            cap = text
         try:
-            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=_bold(text), reply_markup=self.stop_kb())
-        except Exception:
+            await self.tg.bot.edit_message_caption(chat_id=chat_id, message_id=mid, caption=cap, reply_markup=self.stop_kb())
+            return True
+        except Exception as e1:
             try:
                 await self.tg.bot.edit_message_text(text, chat_id=chat_id, message_id=mid, reply_markup=self.stop_kb())
-            except Exception:
-                pass
+                return True
+            except Exception as e2:
+                if 'not modified' in str(e1).lower() or 'not modified' in str(e2).lower():
+                    return True
+                log.warning('result edit failed chat %s msg %s: %s | %s', chat_id, mid, e1, e2)
+                return False
 
     async def post_init(self, application):
         self.tg = application
