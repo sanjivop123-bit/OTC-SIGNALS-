@@ -15,6 +15,10 @@ try:
 except ValueError:
     LEAD = 60
 
+STREAK_LIMIT = te._i('LOSS_STREAK_LIMIT', 3)          # consecutive losses before a pause (0 = off)
+PAUSE_SEC = te._i('LOSS_PAUSE_MIN', 30) * 60            # how long trend signals stay paused
+ASSET_BLOCK_SEC = te._i('ASSET_LOSS_BLOCK_MIN', 30) * 60  # skip an asset after it just lost (0 = off)
+
 DDL = 'CREATE TABLE IF NOT EXISTS trend_signals(k TEXT PRIMARY KEY, asset TEXT, direction TEXT, score INT, created_ts BIGINT, entry_ts BIGINT, result TEXT)'
 
 
@@ -22,6 +26,11 @@ class TrendEngine2(te.TrendEngine):
     def __init__(self, app):
         super().__init__(app.feed, self._send, app.engine)
         self.app = app
+
+    async def scan(self, entry_ts):
+        if time.time() < getattr(self, 'paused_until', 0):
+            return
+        return await super().scan(entry_ts)
 
     def _caption(self, name, res, entry_ts, payout):
         return super()._caption(name, res, entry_ts + LEAD, payout)
@@ -55,6 +64,16 @@ class TrendEngine2(te.TrendEngine):
                 return
             res = out[2]
             await self.app.db.exec('UPDATE trend_signals SET result=? WHERE k=?', res, k)
+            if res == 'LOSS':
+                self.streak = getattr(self, 'streak', 0) + 1
+                if ASSET_BLOCK_SEC:
+                    self.last_sig[asset] = time.time() + ASSET_BLOCK_SEC - te.COOLDOWN
+                if STREAK_LIMIT and self.streak >= STREAK_LIMIT:
+                    self.paused_until = time.time() + PAUSE_SEC
+                    self.streak = 0
+                    log.info('Loss streak: trend signals paused for %d min', PAUSE_SEC // 60)
+            elif res == 'WIN':
+                self.streak = 0
             lines = caption.split(NL)
             txt = NL.join(lines + ['📌 Result: ' + STATUS[res]])
             for chat_id, mid in msgs or []:
