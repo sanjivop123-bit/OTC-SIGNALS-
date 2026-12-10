@@ -6,8 +6,9 @@ import logging
 import time
 import json
 import os
-from . import config, strategy, formatter, analysis
+from . import config, strategy, formatter, analysis, lab
 
+LAB_ON = os.getenv("INDICATOR_LAB", "off").strip().lower() == "on"
 V2_MODE = os.getenv("ENGINE_V2", "off").strip().lower()   # off | shadow | live
 
 log = logging.getLogger("engine")
@@ -30,6 +31,7 @@ class Engine:
         self.sig_count = 0
         self.bad_until = {}           # assets that timed out -> skipped briefly so healthy assets get scanned
         self.good_seen = False        # at least one healthy scan since the last (re)connect
+        self.lab_pend, self.lab_stats, self.lab_n, self.lab_loaded = {}, {}, 0, False
 
     async def load(self):
         v = await self.db.get_setting("enabled_assets", "")
@@ -92,6 +94,8 @@ class Engine:
                     if not c5 or not c15:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
+                    if LAB_ON:
+                        await self.lab_step(a, c1)
                     d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
                     if V2_MODE in ("shadow", "live"):
                         try:
@@ -154,6 +158,48 @@ class Engine:
         self.sig_count += 1
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
+
+    async def lab_step(self, a, c1):
+        """Measure each indicator's real 2-min accuracy. Uses candles already fetched by the scan (no extra API calls)."""
+        try:
+            if not self.lab_loaded:
+                self.lab_loaded = True
+                try:
+                    old = json.loads(await self.db.get_setting("lab_stats", "{}") or "{}")
+                    for nm, bk in old.items():
+                        for b, wl in bk.items():
+                            s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
+                            s[0] += wl[0]; s[1] += wl[1]
+                except Exception:  # noqa
+                    pass
+            by_t = {r["t"]: r for r in c1}
+            keep = []
+            for t_sig, vt, adx_ok in self.lab_pend.get(a, []):
+                o, x = by_t.get(t_sig + 60), by_t.get(t_sig + 120)
+                if o and x:
+                    up, dn = x["c"] > o["o"], x["c"] < o["o"]
+                    if up or dn:
+                        for nm, vv in vt.items():
+                            if vv == 0:
+                                continue
+                            win = (vv == 1) == up
+                            for b in (("all", "adx25") if adx_ok else ("all",)):
+                                s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
+                                s[0 if win else 1] += 1
+                elif c1[-1]["t"] < t_sig + 240:
+                    keep.append((t_sig, vt, adx_ok))
+            df = strategy.to_df(c1[-150:])
+            vt = lab.votes(df)
+            ax = float(lab.ind.adx(df)[0].iloc[-1])
+            keep.append((int(c1[-1]["t"]), vt, ax >= 25))
+            self.lab_pend[a] = keep
+            self.lab_n += 1
+            if self.lab_n % 120 == 0:
+                await self.db.set_setting("lab_stats", json.dumps(self.lab_stats))
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:  # noqa
+            log.warning("lab_step failed: %s", ex)
 
     async def v2_track(self, asset, v2, entry_ts):
         """Shadow tracking: settle a V2 signal like a real one and keep win/loss tallies in settings (nothing is sent to users)."""
