@@ -21,6 +21,10 @@ def _i(name, default):
 
 ENABLED = os.getenv('TREND_ENABLED', '1') != '0'
 MIN_SCORE = max(1, min(5, _i('TREND_MIN_SCORE', 4)))
+try:
+    ER_MIN = float(os.getenv('TREND_ER_MIN', '0.25'))   # min trend cleanliness (0 = off); a pure random walk is ~0.18
+except ValueError:
+    ER_MIN = 0.25
 COOLDOWN = _i('TREND_COOLDOWN_SEC', 300)
 MAX_DELAY = _i('TREND_MAX_DELAY_SEC', 35)
 CONC = max(1, min(6, _i('TREND_CONCURRENCY', 4)))
@@ -105,6 +109,20 @@ def evaluate(c):
         add(-1, 'recent candles make lower highs and lower lows')
     side = 1 if score >= 0 else -1
     trend_ok = (e21 > e50) == (side == 1)
+    # 5M confirmation built from the same 1M candles (no extra requests)
+    mtf_ok, mtf_up = True, None
+    buckets = {}
+    for x in c:
+        buckets.setdefault(x['t'] // 300, []).append(x)
+    c5 = [v[-1]['c'] for _, v in sorted(buckets.items()) if len(v) == 5]
+    if len(c5) >= 14:
+        mtf_up = _ema(c5, 5)[-1] > _ema(c5, 13)[-1]
+        mtf_ok = mtf_up == (side == 1)
+    # trend cleanliness: efficiency ratio of the last 20 closes (1 = straight line, 0 = pure chop)
+    seg = closes[-21:]
+    path = sum(abs(b - a) for a, b in zip(seg, seg[1:]))
+    er = abs(seg[-1] - seg[0]) / path if path else 0.0
+    trending = er >= ER_MIN
     short = []
     if (e9 > e21) == (side == 1):
         short.append('EMA 9 above EMA 21' if side == 1 else 'EMA 9 below EMA 21')
@@ -122,7 +140,12 @@ def evaluate(c):
     text = (head + ', '.join(parts) + '.') if parts else 'Indicators are mixed.'
     if trend_ok:
         text += ' The 21/50 EMA trend is aligned with the signal.'
-    return {'score': abs(score), 'direction': 'CALL' if side == 1 else 'PUT', 'flat': flat, 'trend_ok': trend_ok, 'analysis': text, 'short': ', '.join(short)}
+    if mtf_up is not None:
+        text += ' The 5M trend is ' + ('up' if mtf_up else 'down') + (', confirming it.' if mtf_ok else ', against it.')
+        short.append('5M trend ' + ('up' if mtf_up else 'down'))
+    if trending:
+        text += ' The market is trending cleanly, not chopping.'
+    return {'score': abs(score), 'direction': 'CALL' if side == 1 else 'PUT', 'flat': flat, 'trend_ok': trend_ok, 'analysis': text, 'short': ', '.join(short), 'mtf_ok': mtf_ok, 'trending': trending}
 
 
 class TrendEngine:
@@ -189,6 +212,12 @@ class TrendEngine:
                 return
             if not res['trend_ok']:
                 self.last_reject[a] = 'against 21/50 EMA trend'
+                return
+            if not res.get('mtf_ok', True):
+                self.last_reject[a] = '5M trend opposes'
+                return
+            if not res.get('trending', True):
+                self.last_reject[a] = 'choppy (no clean trend)'
                 return
             key = (a, rows[-1]['t'])
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < COOLDOWN:
