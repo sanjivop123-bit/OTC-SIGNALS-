@@ -52,7 +52,7 @@ class TrendEngine2(te.TrendEngine):
         try:
             await asyncio.sleep(max(0, entry + config.EXPIRY_SEC + 4 - time.time()))
             out = None
-            for _ in range(12):
+            for _ in range(36):
                 try:
                     out = await self.engine.settle(asset, direction, entry)
                 except Exception:  # noqa
@@ -61,6 +61,7 @@ class TrendEngine2(te.TrendEngine):
                     break
                 await asyncio.sleep(5)
             if not out:
+                log.warning('trend result: no settlement data for %s (signal %s)', asset, k)
                 return
             res = out[2]
             await self.app.db.exec('UPDATE trend_signals SET result=? WHERE k=?', res, k)
@@ -77,7 +78,15 @@ class TrendEngine2(te.TrendEngine):
             lines = caption.split(NL)
             txt = NL.join(lines + ['📌 Result: ' + STATUS[res]])
             for chat_id, mid in msgs or []:
-                await self.app.edit(chat_id, mid, txt)
+                for attempt in range(3):
+                    try:
+                        await self.app.edit(chat_id, mid, txt)
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:  # noqa
+                        log.warning('trend result edit failed (attempt %d) chat %s', attempt + 1, chat_id)
+                        await asyncio.sleep(3)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa
