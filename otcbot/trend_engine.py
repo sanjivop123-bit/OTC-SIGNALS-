@@ -7,6 +7,7 @@ import os
 import time
 from . import config
 from .formatter import tstr
+from . import duel as _duel
 
 log = logging.getLogger('trend')
 NL = chr(10)
@@ -34,6 +35,7 @@ MAX_ASSETS = max(1, _i('TREND_MAX_ASSETS', 8))  # top payout assets per scan
 FETCH_TIMEOUT = max(5, _i('TREND_FETCH_TIMEOUT_SEC', 12))
 HEADER = os.getenv('TREND_HEADER', 'OTC TREND SIGNALS')
 TZ_LABEL = os.getenv('TZ_LABEL', 'IST')
+DUEL_ON = os.getenv('DUEL_ENABLED', '1') != '0'   # bulls-vs-bears check (see duel.py)
 
 
 def _ema(values, n):
@@ -219,6 +221,15 @@ class TrendEngine:
             if not res.get('trending', True):
                 self.last_reject[a] = 'choppy (no clean trend)'
                 return
+            if DUEL_ON:
+                dv = _duel.duel(rows)
+                if not dv or dv['side'] is None:
+                    self.last_reject[a] = 'bulls and bears too close (%s)' % (dv['tag'] if dv else 'no data')
+                    return
+                if dv['side'] != res['direction']:
+                    self.last_reject[a] = 'duel disagrees (%s)' % dv['tag']
+                    return
+                res['short'] = res['short'] + ', ' + dv['tag']
             key = (a, rows[-1]['t'])
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < COOLDOWN:
                 self.last_reject[a] = 'cooldown/duplicate'
