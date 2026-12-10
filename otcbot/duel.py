@@ -222,8 +222,6 @@ def duel(c):
     t2, t5 = _tf_trend(c, 120), _tf_trend(c, 300)
     if t2:
         add('CALL' if t2 > 0 else 'PUT', 2, '2M trend')
-    if t5:
-        add('CALL' if t5 > 0 else 'PUT', 2, '5M trend')
 
     bull, bear = pts['CALL'], pts['PUT']
     hi, lo = max(bull, bear), min(bull, bear)
