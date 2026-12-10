@@ -70,8 +70,8 @@ class Engine:
 
     async def scan(self, entry_ts: int):
         today = dt.datetime.utcnow().date()
-        if self.paused_day == today:
-            return
+        if self.paused_day == today and not LAB_ON:
+            return          # with the lab on we keep scanning (measuring) but never publish while paused
         self.last_scan = time.time()
         self.scan_count += 1
         assets = [a for a in self.feed.tradable() if not self.enabled or a in self.enabled]
@@ -138,7 +138,7 @@ class Engine:
         cands.sort(key=lambda x: (x[1].score, x[1].adx), reverse=True)
         sent = 0
         for a, d, price, rows in cands:
-            if sent >= config.MAX_SIGNALS_PER_SCAN:
+            if sent >= config.MAX_SIGNALS_PER_SCAN or self.paused_day == today:
                 break
             key = (a, d.candle_t)
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
@@ -206,7 +206,7 @@ class Engine:
             keep.append((int(c1[-1]["t"]), vt, ax >= 25))
             self.lab_pend[a] = keep
             self.lab_n += 1
-            if self.lab_n % 120 == 0:
+            if self.lab_n % 30 == 0:
                 await self.db.set_setting("lab_stats", json.dumps(self.lab_stats))
         except asyncio.CancelledError:
             raise
