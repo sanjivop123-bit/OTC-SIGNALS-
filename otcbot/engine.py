@@ -37,6 +37,13 @@ class Engine:
         v = await self.db.get_setting("enabled_assets", "")
         self.enabled = {x for x in v.split(",") if x}
         self.on = (await self.db.get_setting("engine_on", "1")) == "1"
+        # restore the daily-loss pause after a restart/deploy (it used to live only in memory and reset on every deploy)
+        try:
+            day = int(dt.datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=dt.timezone.utc).timestamp())
+            if (await self.db.stats(day)).get("LOSS", 0) >= config.MAX_DAILY_LOSSES:
+                self.paused_day = dt.datetime.utcnow().date()
+        except Exception:  # noqa
+            pass
 
     async def save(self):
         await self.db.set_setting("enabled_assets", ",".join(sorted(self.enabled)))
@@ -174,31 +181,24 @@ class Engine:
                     pass
             by_t = {r["t"]: r for r in c1}
             keep = []
-            for item in self.lab_pend.get(a, []):
-                t_sig, vt, adx_ok, done = item
-                o = by_t.get(t_sig + 60)
-                if o:
-                    for hz, bk in ((120, ("all", "adx25")), (300, ("m5", "m5adx25"))):
-                        x = by_t.get(t_sig + hz)
-                        if hz in done or not x:
-                            continue
-                        done.add(hz)
-                        up, dn = x["c"] > o["o"], x["c"] < o["o"]
-                        if not (up or dn):
-                            continue
+            for t_sig, vt, adx_ok in self.lab_pend.get(a, []):
+                o, x = by_t.get(t_sig + 60), by_t.get(t_sig + 120)
+                if o and x:
+                    up, dn = x["c"] > o["o"], x["c"] < o["o"]
+                    if up or dn:
                         for nm, vv in vt.items():
                             if vv == 0:
                                 continue
                             win = (vv == 1) == up
-                            for b in ((bk[0], bk[1]) if adx_ok else (bk[0],)):
+                            for b in (("all", "adx25") if adx_ok else ("all",)):
                                 s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
                                 s[0 if win else 1] += 1
-                if len(done) < 2 and c1[-1]["t"] < t_sig + 420:
-                    keep.append(item)
+                elif c1[-1]["t"] < t_sig + 240:
+                    keep.append((t_sig, vt, adx_ok))
             df = strategy.to_df(c1[-150:])
             vt = lab.votes(df)
             ax = float(lab.ind.adx(df)[0].iloc[-1])
-            keep.append((int(c1[-1]["t"]), vt, bool(ax >= 25), set()))
+            keep.append((int(c1[-1]["t"]), vt, ax >= 25))
             self.lab_pend[a] = keep
             self.lab_n += 1
             if self.lab_n % 120 == 0:
