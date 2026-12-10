@@ -80,13 +80,14 @@ class TrendEngine2(te.TrendEngine):
             for chat_id, mid in msgs or []:
                 for attempt in range(3):
                     try:
-                        await self.app.edit(chat_id, mid, txt)
-                        break
+                        if await self.app.edit(chat_id, mid, txt) is not False:
+                            break
                     except asyncio.CancelledError:
                         raise
                     except Exception:  # noqa
-                        log.warning('trend result edit failed (attempt %d) chat %s', attempt + 1, chat_id)
-                        await asyncio.sleep(3)
+                        pass
+                    log.warning('trend result edit failed (attempt %d) chat %s', attempt + 1, chat_id)
+                    await asyncio.sleep(3)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa
