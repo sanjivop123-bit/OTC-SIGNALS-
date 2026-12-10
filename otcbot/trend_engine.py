@@ -145,9 +145,6 @@ def evaluate(c):
     text = (head + ', '.join(parts) + '.') if parts else 'Indicators are mixed.'
     if trend_ok:
         text += ' The 21/50 EMA trend is aligned with the signal.'
-    if mtf_up is not None:
-        text += ' The 5M trend is ' + ('up' if mtf_up else 'down') + (', confirming it.' if mtf_ok else ', against it.')
-        short.append('5M trend ' + ('up' if mtf_up else 'down'))
     if trending:
         text += ' The market is trending cleanly, not chopping.'
     return {'score': abs(score), 'direction': 'CALL' if side == 1 else 'PUT', 'flat': flat, 'trend_ok': trend_ok, 'analysis': text, 'short': ', '.join(short), 'mtf_ok': mtf_ok, 'trending': trending}
@@ -219,9 +216,6 @@ class TrendEngine:
                 return
             if not res['trend_ok']:
                 self.last_reject[a] = 'against 21/50 EMA trend'
-                return
-            if not res.get('mtf_ok', True):
-                self.last_reject[a] = '5M trend opposes'
                 return
             if not res.get('trending', True):
                 self.last_reject[a] = 'choppy (no clean trend)'
