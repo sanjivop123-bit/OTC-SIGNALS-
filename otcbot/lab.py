@@ -153,4 +153,31 @@ def votes(df):
     put("ma_cross", lambda: _sg(ind.ema(c, 9).iloc[-1] - ind.ema(c, 21).iloc[-1]))
     put("psar", lambda: psar(df))
     put("adx_di", lambda: _sg(ind.adx(df)[1].iloc[-1] - ind.adx(df)[2].iloc[-1]))
+    try:
+        v.update(pattern_votes(df))
+    except Exception:
+        pass
     return v
+
+
+def pattern_votes(df):
+    o, h, l, c = df["o"], df["h"], df["l"], df["c"]
+    col = np.sign((c - o).values)
+    v = {}
+    for n in (2, 3, 4, 5):
+        w = col[-n:]
+        s = 1 if (w > 0).all() else -1 if (w < 0).all() else 0
+        v[f"streak{n}_rev"], v[f"streak{n}_cont"] = -s, s
+    body = (c - o).abs()
+    big = body.iloc[-1] > 2 * body.iloc[-21:-1].mean()
+    d = int(col[-1])
+    v["bigbody_rev"], v["bigbody_cont"] = (-d if big else 0), (d if big else 0)
+    rng = (h - l).replace(0, np.nan)
+    uw = (h - np.maximum(o, c)) / rng
+    lw = (np.minimum(o, c) - l) / rng
+    v["pin"] = 1 if lw.iloc[-1] >= 0.6 else -1 if uw.iloc[-1] >= 0.6 else 0
+    po, pc, lo_, lc = o.iloc[-2], c.iloc[-2], o.iloc[-1], c.iloc[-1]
+    v["engulf"] = 1 if (pc < po and lc > lo_ and lo_ <= pc and lc >= po) else -1 if (pc > po and lc < lo_ and lo_ >= pc and lc <= po) else 0
+    v["alt3"] = int(-col[-1]) if (col[-1] != col[-2] and col[-2] != col[-3] and col[-1] != 0 and col[-2] != 0 and col[-3] != 0) else 0
+    v["last_cont"], v["last_rev"] = d, -d
+    return {k: int(x) for k, x in v.items()}
