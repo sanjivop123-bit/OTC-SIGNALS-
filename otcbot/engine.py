@@ -102,7 +102,7 @@ class Engine:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
                     if LAB_ON:
-                        await self.lab_step(a, c1)
+                        await self.lab_step(a, c1, c5)
                     d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
                     if V2_MODE in ("shadow", "live"):
                         try:
@@ -166,7 +166,7 @@ class Engine:
         log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
         asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
 
-    async def lab_step(self, a, c1):
+    async def lab_step(self, a, c1, c5=None):
         """Measure each indicator's real 2-min accuracy. Uses candles already fetched by the scan (no extra API calls)."""
         try:
             if not self.lab_loaded:
@@ -197,6 +197,11 @@ class Engine:
                     keep.append((t_sig, vt, adx_ok))
             df = strategy.to_df(c1[-150:])
             vt = lab.votes(df)
+            try:
+                if c5:
+                    vt.update(lab.setup_votes(df, strategy.to_df(c5[-120:])))
+            except Exception as ex:  # noqa
+                log.debug("setup_votes: %s", ex)
             ax = float(lab.ind.adx(df)[0].iloc[-1])
             keep.append((int(c1[-1]["t"]), vt, ax >= 25))
             self.lab_pend[a] = keep

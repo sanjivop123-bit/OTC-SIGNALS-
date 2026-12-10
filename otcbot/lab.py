@@ -181,3 +181,46 @@ def pattern_votes(df):
     v["alt3"] = int(-col[-1]) if (col[-1] != col[-2] and col[-2] != col[-3] and col[-1] != 0 and col[-2] != 0 and col[-3] != 0) else 0
     v["last_cont"], v["last_rev"] = d, -d
     return {k: int(x) for k, x in v.items()}
+
+
+def setup_votes(d1, d5):
+    """Structure-based setups. tr = 5M trend, only when EMA trend and HH/HL (LH/LL) structure agree."""
+    from .analysis import structure, _trend, swings
+    t5 = _trend(d5)
+    s5, _ = structure(d5)
+    tr = t5 if (t5 == s5 and t5 != 0) else 0
+    o, h, l, c = d1["o"], d1["h"], d1["l"], d1["c"]
+    col = np.sign((c - o).values)
+    body = (c - o).abs()
+    avg = body.iloc[-21:-1].mean()
+    rng = (h - l).replace(0, np.nan)
+    lw = float((min(o.iloc[-1], c.iloc[-1]) - l.iloc[-1]) / rng.iloc[-1])
+    uw = float((h.iloc[-1] - max(o.iloc[-1], c.iloc[-1])) / rng.iloc[-1])
+    atr = float(ind.atr(d1).iloc[-1])
+    v = {}
+
+    def pb(sg):
+        w = col[-8:-1]
+        return bool(tr == sg and (w == -sg).sum() >= 2 and col[-1] == sg and body.iloc[-1] >= 1.2 * avg
+                    and (c.iloc[-1] > h.iloc[-2] if sg == 1 else c.iloc[-1] < l.iloc[-2]))
+    v["tm_pullback"] = 1 if pb(1) else -1 if pb(-1) else 0
+    hi20, lo20 = h.iloc[-21:-1].max(), l.iloc[-21:-1].min()
+    big = body.iloc[-1] >= 1.5 * avg
+    v["tm_breakout"] = 1 if (tr == 1 and c.iloc[-1] > hi20 and big) else -1 if (tr == -1 and c.iloc[-1] < lo20 and big) else 0
+    b = body.iloc[-3:].values
+    v["tm_momentum"] = int(tr) if (tr != 0 and (col[-3:] == tr).all() and b[0] < b[1] < b[2]) else 0
+    sw = 1 if (l.iloc[-1] < lo20 and c.iloc[-1] > lo20 and lw >= 0.5) else -1 if (h.iloc[-1] > hi20 and c.iloc[-1] < hi20 and uw >= 0.5) else 0
+    v["rv_sweep"] = sw
+    v["rv_sweep_wt"] = sw if (sw != 0 and sw == tr) else 0
+    v["rv_sweep_ct"] = sw if (sw != 0 and tr != 0 and sw == -tr) else 0
+    w4 = col[-5:-1]
+    engb = bool(c.iloc[-2] < o.iloc[-2] and c.iloc[-1] > o.iloc[-1] and o.iloc[-1] <= c.iloc[-2] and c.iloc[-1] >= o.iloc[-2])
+    engs = bool(c.iloc[-2] > o.iloc[-2] and c.iloc[-1] < o.iloc[-1] and o.iloc[-1] >= c.iloc[-2] and c.iloc[-1] <= o.iloc[-2])
+    v["rv_exhaust"] = 1 if ((w4 == -1).all() and (engb or (col[-1] == 1 and lw >= 0.5))) else -1 if ((w4 == 1).all() and (engs or (col[-1] == -1 and uw >= 0.5))) else 0
+    hs, ls = swings(d1.iloc[-80:].reset_index(drop=True))
+    hp, lp = [x[1] for x in hs], [x[1] for x in ls]
+
+    def zone(levels, px):
+        return any(abs(px - lv) <= 0.3 * atr and sum(abs(x - lv) <= 0.3 * atr for x in levels) >= 2 for lv in levels)
+    v["rv_sr"] = -1 if (zone(hp, h.iloc[-1]) and uw >= 0.5) else 1 if (zone(lp, l.iloc[-1]) and lw >= 0.5) else 0
+    return {k: int(x) for k, x in v.items()}
