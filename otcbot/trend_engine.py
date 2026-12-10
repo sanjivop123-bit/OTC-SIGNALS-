@@ -8,6 +8,7 @@ import time
 from . import config
 from .formatter import tstr
 from . import duel as _duel
+from . import price_action as _pa
 
 log = logging.getLogger('trend')
 NL = chr(10)
@@ -36,6 +37,8 @@ FETCH_TIMEOUT = max(5, _i('TREND_FETCH_TIMEOUT_SEC', 12))
 HEADER = os.getenv('TREND_HEADER', 'OTC TREND SIGNALS')
 TZ_LABEL = os.getenv('TZ_LABEL', 'IST')
 DUEL_ON = os.getenv('DUEL_ENABLED', '1') != '0'   # bulls-vs-bears check (see duel.py)
+PA_SHADOW = os.getenv('PA_SHADOW', '1') != '0'    # price-action engines: log + self-score only, nothing is sent (see price_action.py)
+_PA = _pa.Shadow()
 
 
 def _ema(values, n):
@@ -202,6 +205,8 @@ class TrendEngine:
             if not rows:
                 self.last_reject[a] = 'stale/missing 1M data'
                 return
+            if PA_SHADOW:
+                _PA.observe(a, rows, entry_ts)
             res = evaluate(rows)
             if not res:
                 self.last_reject[a] = 'not enough data'
