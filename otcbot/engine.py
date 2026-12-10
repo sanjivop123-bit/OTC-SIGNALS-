@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import config, strategy, formatter, analysis, lab
+from . import config, strategy, formatter, analysis, lab, pa_engine
 
 LAB_ON = os.getenv("INDICATOR_LAB", "off").strip().lower() == "on"
 V2_MODE = os.getenv("ENGINE_V2", "off").strip().lower()   # off | shadow | live
@@ -199,7 +199,9 @@ class Engine:
             vt = lab.votes(df)
             try:
                 if c5:
-                    vt.update(lab.setup_votes(df, strategy.to_df(c5[-120:])))
+                    d5 = strategy.to_df(c5[-120:])
+                    vt.update(lab.setup_votes(df, d5))
+                    vt.update(pa_engine.lab_votes(df, d5))
             except Exception as ex:  # noqa
                 log.debug("setup_votes: %s", ex)
             ax = float(lab.ind.adx(df)[0].iloc[-1])
