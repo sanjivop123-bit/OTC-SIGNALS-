@@ -58,6 +58,11 @@ def main():
         trend_results.install()
     except Exception as ex:  # noqa
         log.warning('trend stream not installed: %s', ex)
+    try:   # /assets diagnostic
+        from otcbot import diag
+        diag.apply()
+    except Exception as ex:  # noqa
+        log.warning('diag not installed: %s', ex)
     APP = App()
     APP.build().run_polling(drop_pending_updates=True)
 
