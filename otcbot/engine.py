@@ -174,24 +174,31 @@ class Engine:
                     pass
             by_t = {r["t"]: r for r in c1}
             keep = []
-            for t_sig, vt, adx_ok in self.lab_pend.get(a, []):
-                o, x = by_t.get(t_sig + 60), by_t.get(t_sig + 120)
-                if o and x:
-                    up, dn = x["c"] > o["o"], x["c"] < o["o"]
-                    if up or dn:
+            for item in self.lab_pend.get(a, []):
+                t_sig, vt, adx_ok, done = item
+                o = by_t.get(t_sig + 60)
+                if o:
+                    for hz, bk in ((120, ("all", "adx25")), (300, ("m5", "m5adx25"))):
+                        x = by_t.get(t_sig + hz)
+                        if hz in done or not x:
+                            continue
+                        done.add(hz)
+                        up, dn = x["c"] > o["o"], x["c"] < o["o"]
+                        if not (up or dn):
+                            continue
                         for nm, vv in vt.items():
                             if vv == 0:
                                 continue
                             win = (vv == 1) == up
-                            for b in (("all", "adx25") if adx_ok else ("all",)):
+                            for b in ((bk[0], bk[1]) if adx_ok else (bk[0],)):
                                 s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
                                 s[0 if win else 1] += 1
-                elif c1[-1]["t"] < t_sig + 240:
-                    keep.append((t_sig, vt, adx_ok))
+                if len(done) < 2 and c1[-1]["t"] < t_sig + 420:
+                    keep.append(item)
             df = strategy.to_df(c1[-150:])
             vt = lab.votes(df)
             ax = float(lab.ind.adx(df)[0].iloc[-1])
-            keep.append((int(c1[-1]["t"]), vt, ax >= 25))
+            keep.append((int(c1[-1]["t"]), vt, bool(ax >= 25), set()))
             self.lab_pend[a] = keep
             self.lab_n += 1
             if self.lab_n % 120 == 0:
