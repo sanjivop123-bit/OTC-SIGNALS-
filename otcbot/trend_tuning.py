@@ -1,9 +1,9 @@
 '''Reliability layer for both engines (strategy / scoring / payout rules are NOT changed).
 1. ONE shared 1M candle fetch per asset per minute (payout engine + trend stream reuse each other's result).
-2. A global limit on simultaneous Quotex requests (FEED_CONCURRENCY, default 4) -> no overload, far fewer TimeoutErrors.
-3. A timed-out asset sits out 30s (was 180s / 120s) so scans keep ~all assets.
-4. Payout engine rejected 1M candles that were one candle old without asking the broker (fixed).
-5. /twhy (admin) shows why the trend stream skipped assets.
+2. FRESHNESS FIX: Quotex's first history reply is an old chunk; the fresh candles are merged into the library's candle
+   store a moment later. We trigger the request, then read the store until the newest CLOSED candle is there.
+3. A global limit on simultaneous Quotex requests (FEED_CONCURRENCY) -> no overload.
+4. A timed-out asset sits out 30s. /twhy (admin) shows why the trend stream skipped assets.
 Env knobs: FEED_CONCURRENCY, MAX_SCAN_ASSETS, TREND_CONCURRENCY, TREND_MAX_DELAY_SEC, MAX_SIGNAL_DELAY_SEC, TREND_REQUIRE_TREND=0.'''
 import asyncio
 import os
@@ -12,6 +12,8 @@ from . import config
 from . import market
 from . import trend_engine as te
 from . import trend_results as tr
+
+STAT = {'ok': 0, 'stale': 0, 'err': 0}
 
 
 class _Bench(dict):
@@ -28,12 +30,11 @@ def apply():
     if 'TREND_CONCURRENCY' not in env:
         te.CONC = 3
     if 'TREND_MAX_DELAY_SEC' not in env:
-        te.MAX_DELAY = 45     # entry is ~60s after the candle close: signal still arrives >=15s before entry
+        te.MAX_DELAY = 45
     if 'MAX_SIGNAL_DELAY_SEC' not in env:
         config.MAX_SIGNAL_DELAY_SEC = 40
-    env.setdefault('MAX_SCAN_ASSETS', '20')   # payout engine: more assets per scan (was 12)
+    env.setdefault('MAX_SCAN_ASSETS', '20')
 
-    # ---- shared, de-duplicated, rate-limited candle access ----
     F = market.QuotexFeed
     orig_candles = F.candles
     state = {}
@@ -42,11 +43,34 @@ def apply():
     def gate():
         if 'g' not in state:
             try:
-                n = max(1, min(8, int(env.get('FEED_CONCURRENCY', '4'))))
+                n = max(1, min(8, int(env.get('FEED_CONCURRENCY', '8'))))
             except ValueError:
-                n = 4
+                n = 8
             state['g'] = asyncio.Semaphore(n)
         return state['g']
+
+    async def fresh_1m(self, sym):
+        c = self.client
+        need = (int(time.time()) // 60) * 60 - 60       # start of the newest CLOSED candle
+        rows = []
+        try:
+            try:
+                await asyncio.wait_for(c._request_candles(sym, 60, 120, None), 6)   # triggers follow + history
+            except Exception:  # noqa
+                pass
+            for _ in range(10):                                                     # fresh packets merge into the store
+                store = getattr(c, '_fast_store', None)
+                raw = store.get_tail(sym, 60, 200) if store is not None else []
+                rows = self._rows(raw, 60, int(time.time()))
+                if rows and rows[-1]['t'] >= need:
+                    STAT['ok'] += 1
+                    return rows
+                await asyncio.sleep(0.5)
+        except Exception:  # noqa
+            STAT['err'] += 1
+            return []
+        STAT['stale'] += 1
+        return []
 
     async def candles(self, sym, tf, count, max_age_candles=1):
         if tf != 60:
@@ -61,21 +85,19 @@ def apply():
         if task is None:
             async def go():
                 async with gate():
-                    # max_age 0 = newest CLOSED candle required; otherwise the library asks the broker directly
-                    rows = await asyncio.wait_for(orig_candles(self, sym, 60, 200, 0), 12)
+                    rows = await asyncio.wait_for(fresh_1m(self, sym), 16)
                 if rows:
                     cache[sym] = (bucket, rows)
                 return rows
 
             task = asyncio.ensure_future(go())
             flight[key] = task
-            task.add_done_callback(lambda _t, k=key: flight.pop(k, None))
+            task.add_done_callback(lambda _t, k=key: (flight.pop(k, None), _t.cancelled() or _t.exception()))
         rows = await asyncio.shield(task)
         return rows[-count:] if rows else []
 
     F.candles = candles
 
-    # ---- payout engine: timed-out asset benched 30s instead of 180s ----
     from .engine import Engine
     eng_init = Engine.__init__
 
@@ -85,16 +107,15 @@ def apply():
 
     Engine.__init__ = e_init
 
-    # ---- trend stream ----
     E = tr.TrendEngine2
     t_init = E.__init__
 
     def __init__(self, app):
         t_init(self, app)
-        self.bad_until = _Bench(90)   # 120s -> 30s
+        self.bad_until = _Bench(90)
 
     async def _fetch(self, sym, entry_ts):
-        rows = await self.feed.candles(sym, 60, 100)   # shared with the payout engine
+        rows = await self.feed.candles(sym, 60, 100)
         return rows if rows and rows[-1]['t'] == entry_ts - 60 else []
 
     E.__init__ = __init__
@@ -110,7 +131,6 @@ def apply():
 
     te.evaluate = evaluate
 
-    # ---- /twhy : why did the trend stream skip assets ----
     from telegram.ext import CommandHandler
     from .telegram_app import App
 
@@ -125,6 +145,7 @@ def apply():
             counts[str(v)] = counts.get(str(v), 0) + 1
         lines = ['Trend scans: %d | signals sent: %d | assets seen: %d' % (t.scan_count, t.sig_count, len(t.last_reject))]
         lines += ['%s: %d' % kv for kv in sorted(counts.items(), key=lambda kv: -kv[1])]
+        lines.append('fresh 1M fetch: ok=%d stale=%d err=%d' % (STAT['ok'], STAT['stale'], STAT['err']))
         await u.message.reply_text(chr(10).join(lines))
 
     orig_build = App.build
