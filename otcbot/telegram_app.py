@@ -288,7 +288,8 @@ class App:
     @_adm
     async def why(self, u, c):
         r = self.engine.last_reject
-        await u.message.reply_text("Last scan decisions:\n" + "\n".join(f"{k}: {v}" for k, v in list(r.items())[:25]) if r else "No scan yet.")
+        txt = ("Last scan decisions:\n" + "\n".join(f"{k}: {str(v)[:120]}" for k, v in list(r.items())[:25])) if r else "No scan yet."
+        await u.message.reply_text(txt[:4000])
 
     def build(self):
         app = Application.builder().token(config.TOKEN).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
