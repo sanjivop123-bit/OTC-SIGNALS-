@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import config, formatter, pa_signal
+from . import ai_engine, confirm, config, formatter, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -19,6 +19,7 @@ class Engine:
         self.enabled = set()          # admin-enabled assets (empty = all tradable)
         self.seen = set()
         self.last_sig = {}
+        self.watch = {}               # asset -> setup waiting (silently) for its confirmation candle
         self.boost_until = 0.0
         self.paused_day = None
         self.last_scan = 0.0
@@ -80,6 +81,8 @@ class Engine:
             if a not in eligible and pay(a) < config.MIN_PAYOUT:
                 self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
         assets = sorted(eligible, key=pay, reverse=True)[:int(__import__("os").environ.get("MAX_SCAN_ASSETS", "12"))]
+        self.watch = {a: w for a, w in self.watch.items() if w[0].candle_t == entry_ts - 120}   # only last minute's setups
+        assets += [a for a in self.watch if a not in assets and pay(a) >= config.MIN_PAYOUT]
         sem = asyncio.Semaphore(config.CONCURRENCY)
         cands = []
 
@@ -100,10 +103,20 @@ class Engine:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
                     self.master.cfg.min_score = self.min_score()
+                    w = self.watch.pop(a, None)
+                    if w:   # second candle: confirm, then the signal goes out one minute before entry
+                        d, trigger_close = w
+                        if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
+                                             dt.datetime.now(dt.timezone.utc)):
+                            d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
+                            cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
+                            self.last_reject[a] = "signal"
+                            return
+                        log.info("Setup %s %s not confirmed - nothing sent", a, d.direction)
                     d = pa_signal.analyse(self.master, a, c1, c5, self.feed.payout(a))
-                    self.last_reject[a] = (d.reject or "signal")[:160]
+                    self.last_reject[a] = (d.reject or "waiting for confirmation candle")[:160]
                     if d.direction != "WAIT":
-                        cands.append((a, d, c1[-1]["c"], c1[-70:]))
+                        self.watch[a] = (d, c1[-1]["c"])
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa
@@ -130,11 +143,14 @@ class Engine:
             self.bad_scans, self.good_seen = 0, True
         cands.sort(key=lambda x: x[1].score, reverse=True)
         sent = 0
-        for a, d, price, rows in cands:
+        for a, d, price, rows, htf in cands:
             if sent >= config.MAX_SIGNALS_PER_SCAN or self.paused_day == today:
                 break
             key = (a, d.candle_t)
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
+                continue
+            if not await ai_engine.agrees(d.direction, rows, htf):
+                self.last_reject[a] = "AI engine did not agree"
                 continue
             if time.time() - entry_ts > config.MAX_SIGNAL_DELAY_SEC:
                 log.info("Dropping delayed signal %s", a)
@@ -147,7 +163,7 @@ class Engine:
             self.seen = set(list(self.seen)[-2000:])
 
     async def publish(self, asset, d, price, scan_ts, rows=None):
-        """Advance notice. The entry time is the planned entry from the Master engine (the signal is re-validated then)."""
+        """Send an already confirmed signal. It is final: never cancelled afterwards."""
         entry_ts = d.entry_ts
         sid = await self.db.add_signal({
             "asset": asset, "direction": d.direction, "score": int(round(d.score)), "created_ts": int(time.time()),
@@ -160,45 +176,7 @@ class Engine:
         await self.db.set_msgs(sid, msgs)
         self.sig_count += 1
         log.info("Signal #%s %s %s score %.1f engines=%s entry=%s", sid, asset, d.direction, d.score, d.passed, entry_ts)
-        asyncio.create_task(self.confirm_and_track(sid, asset, d, entry_ts, msgs))
-
-    async def confirm_and_track(self, sid, asset, d, entry_ts, msgs):
-        """At the planned entry time re-check the setup on fresh closed candles. Changed/stale -> CANCELLED (never traded);
-        still valid -> track the 2-minute result."""
-        try:
-            await asyncio.sleep(max(0, entry_ts + 1 - time.time()))
-            why = None
-            try:
-                # revalidation must finish within seconds: use the in-memory candles when they are current
-                r1 = await self.feed.candles(asset, 60, 200)
-                if not r1 or r1[-1]["t"] != entry_ts - 60:
-                    r1 = await self.feed.fresh_history(asset, 60, 200)
-                try:
-                    r5 = await asyncio.wait_for(self.feed.candles(asset, 300, 120, max_age_candles=2), 5)
-                except asyncio.TimeoutError:
-                    r5 = []
-                r5 = pa_signal.best_htf(r1, r5)
-                final = pa_signal.revalidate(self.master, d, r1, r5)
-                if final.get("status") != pa_signal.STATUS_CONFIRMED:
-                    why = "; ".join(final.get("cancel_reasons") or ["setup changed"])
-            except asyncio.CancelledError:
-                raise
-            except Exception as ex:  # noqa
-                why = f"revalidation failed: {type(ex).__name__}"
-            if why:
-                await self.db.set_result(sid, None, None, "CANCELLED")
-                log.info("Signal #%s %s cancelled at entry: %s", sid, asset, why)
-                if msgs:
-                    txt = formatter.format_signal(self.feed.name(asset), d.direction, d.passed, d.trend5, d.trend15, entry_ts, "CANCELLED")
-                    for chat_id, mid in msgs:
-                        await self.edit(chat_id, mid, txt)
-                return
-            await self.track(sid, asset, d.direction, entry_ts, d, msgs)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa
-            log.exception("confirm_and_track failed")
-            await self.db.log_error("tracker", e)
+        asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
 
     async def settle(self, asset, direction, entry_ts, count=30):
         """entry = open of the candle starting at entry_ts; expiry = close of the candle starting at entry_ts+60."""

@@ -21,3 +21,5 @@ services:
         value: "0"
       - key: MIN_PAYOUT
         value: "70"
+      - key: GEMINI_API_KEY
+        sync: false

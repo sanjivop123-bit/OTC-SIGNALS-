@@ -1,0 +1,20 @@
+"""Silent confirmation step: a setup is only sent after the NEXT closed 1M candle confirms it."""
+from engines.common import classify_structure
+
+from . import pa_signal
+
+
+def confirmed(master, asset, direction, trigger_close, c1_rows, c5_rows, now):
+    """True when the candle after the trigger holds the move and nothing points the other way."""
+    last = c1_rows[-1]
+    sign = 1 if direction == "CALL" else -1
+    if sign * (last["c"] - last["o"]) <= 0 or sign * (last["c"] - trigger_close) <= 0:
+        return False
+    c5 = pa_signal.to_candles(c5_rows)
+    ev = master.evaluate(asset, pa_signal.to_candles(c1_rows), c5, now)
+    checks = ev.get("checks", {})
+    if checks.get("entry_data_issues") or checks.get("htf_data_issues"):
+        return False
+    if any(r["decision"] in ("CALL", "PUT") and r["decision"] != direction for r in ev["engines"].values()):
+        return False
+    return classify_structure(c5)["structure"] == ("up" if direction == "CALL" else "down")

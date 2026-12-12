@@ -12,39 +12,25 @@ def tstr(ts: int) -> str:
 # Plain-English wording for the AI Analysis line (no engine names, no jargon labels).
 _STRUCTURE = {
     "breakout": {
-        "CALL": "Price has closed above a key resistance level with a strong candle and is holding above it.",
-        "PUT": "Price has closed below a key support level with a strong candle and is holding below it.",
+        "CALL": "Price has broken above resistance with a strong bullish candle.",
+        "PUT": "Price has broken below support with a strong bearish candle.",
     },
     "reversal": {
-        "CALL": "Sellers failed to push lower and buyers have taken control, signalling a bullish reversal from support.",
-        "PUT": "Buyers failed to push higher and sellers have taken control, signalling a bearish reversal from resistance.",
+        "CALL": "Price has rejected support and is showing a bullish reversal.",
+        "PUT": "Price has rejected resistance and is showing a bearish reversal.",
     },
     "trend": {
         "CALL": "The price continues to exhibit strong bullish momentum with higher highs and higher lows.",
         "PUT": "The price continues to exhibit strong bearish momentum with lower highs and lower lows.",
     },
 }
-_MOVE = {
-    "CALL": "Upward movement is steady and picking up speed, enough to carry through the 2-minute expiry.",
-    "PUT": "Downward movement is steady and picking up speed, enough to carry through the 2-minute expiry.",
-}
-
-
 def analysis_text(direction: str, passed, t5: str, t15: str) -> str:
-    """One or two plain sentences describing why the signal fired (price action only, no indicators).
-    `passed` = the confirming engines."""
+    """One short plain sentence (price action only). `passed` = the confirming engines."""
     side = "CALL" if direction == "CALL" else "PUT"
-    passed = list(passed or [])
-    sentences = []
-    for key in ("breakout", "reversal", "trend"):   # most specific structure first; one is enough
-        if key in passed:
-            sentences.append(_STRUCTURE[key][side])
-            break
-    if "time" in passed:
-        sentences.append(_MOVE[side])
-    if not sentences:
-        sentences.append("Price action confirms a %s setup." % ("bullish" if side == "CALL" else "bearish"))
-    return " ".join(sentences[:2])
+    for key in ("trend", "breakout", "reversal"):
+        if key in (passed or []):
+            return _STRUCTURE[key][side]
+    return "Price action confirms a %s setup." % ("bullish" if side == "CALL" else "bearish")
 
 
 def format_signal(name: str, direction: str, passed, t5: str, t15: str, entry_ts: int, result=None) -> str:

@@ -104,45 +104,9 @@ def test_expiry_is_two_minutes_from_planned_entry():
     assert seen["expiry_ts"] - seen["entry_ts"] == 120 == config.EXPIRY_SEC
 
 
-def _confirm(final):
-    calls = {"result": None, "tracked": False, "edited": []}
-
-    class DB:
-        async def set_result(self, sid, e, x, r): calls["result"] = r
-        async def log_error(self, *a): pass
-
-    class Feed:
-        def name(self, a): return a
-        async def fresh_history(self, *a): return rows(60)
-        async def candles(self, *a, **k): return rows(30, step=300)
-
-    async def edit(chat, mid, txt): calls["edited"].append(txt)
-
-    async def go():
-        e = Engine(Feed(), DB(), None, edit, None)
-        e.master = FakeMaster(pending_sig(), final)
-        d = pa_signal.analyse(e.master, "X", rows(60), rows(30, step=300), 85.0)
-
-        async def fake_track(*a, **k): calls["tracked"] = True
-        e.track = fake_track
-        await e.confirm_and_track(7, "X", d, int(time.time()) - 5, [(1, 2)])
-    asyncio.run(go())
-    return calls
-
-
-def test_cancelled_at_entry_is_never_tracked():
-    c = _confirm({"status": "CANCELLED", "cancel_reasons": ["setup changed: now NO TRADE"]})
-    assert c["result"] == "CANCELLED" and not c["tracked"] and "CANCELLED" in c["edited"][0]
-
-
-def test_confirmed_at_entry_is_tracked():
-    c = _confirm({"status": "CONFIRMED_AT_ENTRY"})
-    assert c["tracked"] and c["result"] is None
-
-
 def test_formatter_price_action_text_has_no_indicator_names():
     t = formatter.format_signal("EUR/USD (OTC)", "CALL", ["trend", "reversal"], "Bullish", "n/a", 1_700_000_000)
-    assert "Trend with momentum" in t and "Reversal" in t and "5M structure bullish" in t
+    assert "strong bullish momentum" in t and "2-minute" not in t
     assert not re.search(r"\b(EMA|RSI|MACD|ADX|ATR)\b", t)
     assert "CANCELLED" in formatter.format_signal("X", "CALL", [], "Neutral", "n/a", 1_700_000_000, "CANCELLED")
 
