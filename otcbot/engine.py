@@ -100,7 +100,7 @@ class Engine:
                         return
                     self.master.cfg.min_score = self.min_score()
                     d = pa_signal.analyse(self.master, a, c1, c5, self.feed.payout(a))
-                    self.last_reject[a] = d.reject or "signal"
+                    self.last_reject[a] = (d.reject or "signal")[:160]
                     if d.direction != "WAIT":
                         cands.append((a, d, c1[-1]["c"], c1[-70:]))
                 except asyncio.CancelledError:
@@ -110,6 +110,13 @@ class Engine:
                     if isinstance(e, asyncio.TimeoutError):
                         self.bad_until[a] = time.time() + 180
         await asyncio.gather(*(one(a) for a in assets))
+        try:   # one readable line per scan: how many assets were checked and why they had no signal
+            from collections import Counter
+            cnt = Counter(str(self.last_reject.get(a, "?")).split(";")[0][:60] for a in assets)
+            log.info("Scan #%s: %d assets, %d with setup | %s", self.scan_count, len(assets), len(cands),
+                     "; ".join(f"{n}x {k}" for k, n in cnt.most_common(5)))
+        except Exception:  # noqa
+            pass
         bad = sum(1 for a in assets if str(self.last_reject.get(a, "")).startswith(("stale/missing 1M", "error")))
         if assets and bad >= 0.8 * len(assets):
             self.bad_scans += 1
