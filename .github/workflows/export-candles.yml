@@ -30,8 +30,16 @@ jobs:
         working-directory: backend/signal_engine
         env:
           QX_SSID: ${{ secrets.QX_SSID }}
-          QX_DEMO: '1'
-        run: python -m tools.export_candles --all-open --limit 10 --count 2000 --out data
+        run: |
+          for d in 0 1; do
+            echo "trying QX_DEMO=$d"
+            if QX_DEMO=$d python -m tools.export_candles --all-open --limit 10 --count 2000 --out data; then
+              echo "export OK with QX_DEMO=$d"
+              exit 0
+            fi
+          done
+          echo "both demo and real failed"
+          exit 2
       - name: Commit candles to backtest-data branch
         run: |
           git config user.name "candle-export"
