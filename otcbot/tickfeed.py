@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import time
+from .market import ohlc_row
 
 log = logging.getLogger('tickfeed')
 
@@ -113,7 +114,7 @@ def _rows(raw, now):
         try:
             t = int(c.timestamp.timestamp())
             if t + 60 <= now:
-                out[t] = {'t': t, 'o': float(c.open), 'h': float(c.high), 'l': float(c.low), 'c': float(c.close)}
+                out[t] = ohlc_row(t, c)
         except Exception:  # noqa
             continue
     return [out[k] for k in sorted(out)]

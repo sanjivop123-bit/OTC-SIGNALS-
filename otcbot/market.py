@@ -16,6 +16,15 @@ def _connected(client) -> bool:
         return False
 
 
+def ohlc_row(t, c) -> dict:
+    """Quotex sends history candles as [time, open, close, high, low] but API-Quotex reads them as
+    [time, open, low, high, close], so close and low arrive swapped. close < low shows that case."""
+    o, h, l, cl = float(c.open), float(c.high), float(c.low), float(c.close)
+    if cl < l:
+        l, cl = cl, l
+    return {"t": t, "o": o, "h": h, "l": l, "c": cl}
+
+
 class QuotexFeed:
     def __init__(self, on_error=None):
         self.client = None
@@ -133,7 +142,7 @@ class QuotexFeed:
         for c in candles or []:
             t = int(c.timestamp.timestamp())
             if t + tf <= now:  # drop the still-forming candle -> no look-ahead
-                rows[t] = {"t": t, "o": float(c.open), "h": float(c.high), "l": float(c.low), "c": float(c.close)}
+                rows[t] = ohlc_row(t, c)
         return [rows[k] for k in sorted(rows)]
 
     async def candles(self, sym: str, tf: int, count: int, max_age_candles: int = 1) -> List[dict]:
