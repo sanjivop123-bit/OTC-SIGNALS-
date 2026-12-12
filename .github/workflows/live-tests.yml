@@ -1,0 +1,25 @@
+name: Live bot tests
+
+on:
+  push:
+    branches: [price-action-live]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest pandas pillow numpy requests
+      - name: Live bot tests (synthetic fixtures only)
+        run: python -m pytest -q tests
+      - name: signal_engine tests
+        working-directory: backend/signal_engine
+        run: python -m pytest -q tests
