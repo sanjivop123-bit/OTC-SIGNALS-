@@ -1,13 +1,19 @@
 """AI engine: an LLM reads the raw candles on its own and must agree before a signal is sent.
-Enabled only when GEMINI_API_KEY is set. If it is set and the call fails, the signal is NOT sent."""
+Enabled only when GEMINI_API_KEY is set. If it is set and the call fails, the signal is NOT sent.
+A failed call is retried once (timeout / 429 / 5xx) before giving up; the agree rule is unchanged."""
 import asyncio
 import json
 import logging
 import os
+import time
 
 import requests
 
 log = logging.getLogger("ai_engine")
+
+ATTEMPTS = 2        # 1 call + 1 retry (a retry only happens after a failure)
+PER_TRY_TIMEOUT = 8  # seconds per HTTP attempt
+OVERALL_TIMEOUT = 22  # hard cap for the whole AI check
 
 PROMPT = (
     "You are a price-action analyst. Use only the raw OHLC candles below (no indicators). "
@@ -28,24 +34,36 @@ def _ask(c1, c5) -> str:
     model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
     text = PROMPT + "\n5 minute candles (open,high,low,close; oldest first):\n" + _table(c5[-20:]) + \
         "\n\n1 minute candles:\n" + _table(c1[-40:])
-    r = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model,
-        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
-        json={"contents": [{"parts": [{"text": text}]}],
-              "generationConfig": {"responseMimeType": "application/json"}},
-        timeout=10)
-    r.raise_for_status()
-    out = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return str(json.loads(out).get("direction", "WAIT")).upper()
+    url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model
+    headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
+    body = {"contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {"responseMimeType": "application/json"}}
+    for attempt in range(ATTEMPTS):
+        last = attempt + 1 >= ATTEMPTS
+        try:
+            r = requests.post(url, headers=headers, json=body, timeout=PER_TRY_TIMEOUT)
+        except (requests.Timeout, requests.ConnectionError):
+            if last:
+                raise
+            time.sleep(1.0)
+            continue
+        if r.status_code in (429, 500, 502, 503, 504) and not last:
+            time.sleep(1.0)
+            continue
+        r.raise_for_status()
+        out = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return str(json.loads(out).get("direction", "WAIT")).upper()
+    raise RuntimeError("AI engine: no attempt made")
 
 
 async def agrees(direction, c1, c5) -> bool:
     if not enabled():
         return True
     try:
-        got = await asyncio.wait_for(asyncio.to_thread(_ask, c1, c5), 12)
+        got = await asyncio.wait_for(asyncio.to_thread(_ask, c1, c5), OVERALL_TIMEOUT)
     except Exception as ex:  # noqa
-        log.warning("AI engine failed (%s): signal not sent", type(ex).__name__)
+        code = getattr(getattr(ex, "response", None), "status_code", "")
+        log.warning("AI engine failed (%s %s): signal not sent", type(ex).__name__, code)
         return False
     log.info("AI engine: %s (price action engines: %s)", got, direction)
     return got == direction
