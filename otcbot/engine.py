@@ -92,6 +92,7 @@ class Engine:
                         if isinstance(x, BaseException):
                             raise x
                     c1, c5 = res
+                    c5 = pa_signal.best_htf(c1, c5)
                     if not c1 or c1[-1]["t"] != entry_ts - 60:
                         self.last_reject[a] = "stale/missing 1M data"
                         return
@@ -168,8 +169,15 @@ class Engine:
             await asyncio.sleep(max(0, entry_ts + 1 - time.time()))
             why = None
             try:
-                r1 = await self.feed.fresh_history(asset, 60, 200)
-                r5 = await self.feed.candles(asset, 300, 120, max_age_candles=2)
+                # revalidation must finish within seconds: use the in-memory candles when they are current
+                r1 = await self.feed.candles(asset, 60, 200)
+                if not r1 or r1[-1]["t"] != entry_ts - 60:
+                    r1 = await self.feed.fresh_history(asset, 60, 200)
+                try:
+                    r5 = await asyncio.wait_for(self.feed.candles(asset, 300, 120, max_age_candles=2), 5)
+                except asyncio.TimeoutError:
+                    r5 = []
+                r5 = pa_signal.best_htf(r1, r5)
                 final = pa_signal.revalidate(self.master, d, r1, r5)
                 if final.get("status") != pa_signal.STATUS_CONFIRMED:
                     why = "; ".join(final.get("cancel_reasons") or ["setup changed"])

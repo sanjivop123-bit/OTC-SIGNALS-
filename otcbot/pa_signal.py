@@ -55,6 +55,40 @@ def to_candles(rows) -> List[Candle]:
     return [by_t[k] for k in sorted(by_t)]
 
 
+HTF_SEC = 300
+HTF_MIN_BARS = 30
+
+
+def _from_1m(c1_rows) -> List[dict]:
+    """Newest unbroken run of complete 5M candles built from 1M rows (a bucket needs all five minutes)."""
+    buckets: Dict[int, dict] = {}
+    for r in c1_rows or []:
+        buckets.setdefault(int(r["t"]) // HTF_SEC * HTF_SEC, {})[int(r["t"])] = r
+    out: List[dict] = []
+    for t in sorted(buckets, reverse=True):
+        m = [buckets[t][k] for k in sorted(buckets[t])]
+        if len(m) != 5 or (out and out[-1]["t"] - t != HTF_SEC):
+            if out:
+                break
+            continue          # the newest bucket is usually still forming
+        out.append({"t": t, "o": m[0]["o"], "h": max(x["h"] for x in m),
+                    "l": min(x["l"] for x in m), "c": m[-1]["c"]})
+    return out[::-1]
+
+
+def best_htf(c1_rows, c5_rows) -> List[dict]:
+    """Broker 5M candles, unless they are missing / lagging / have holes: then the same candles built from 1M."""
+    built = _from_1m(c1_rows)
+    if len(built) < HTF_MIN_BARS:
+        return c5_rows
+    if not c5_rows or c5_rows[-1]["t"] < built[-1]["t"]:
+        return built
+    tail = c5_rows[-40:]
+    if any(b["t"] - a["t"] != HTF_SEC for a, b in zip(tail, tail[1:])):
+        return built
+    return c5_rows
+
+
 def analyse(master: MasterSignalEngine, asset: str, c1_rows, c5_rows, payout: Optional[float] = None,
             now: Optional[datetime] = None) -> Decision:
     d = Decision()

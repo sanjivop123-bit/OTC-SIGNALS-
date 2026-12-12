@@ -58,6 +58,11 @@ def main():
         trend_results.install()
     except Exception as ex:  # noqa
         log.warning('trend stream not installed: %s', ex)
+    try:   # live tick -> 1M candles: scans read candles from memory instead of slow, gappy broker history
+        from otcbot import tickfeed
+        tickfeed.apply()   # keep AFTER trend_tuning: it wraps the feed that trend_tuning patched
+    except Exception as ex:  # noqa
+        log.warning('tickfeed not installed: %s', ex)
     try:   # /assets diagnostic
         from otcbot import diag
         diag.apply()
