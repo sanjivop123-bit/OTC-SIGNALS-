@@ -37,7 +37,8 @@ try:
     PA_MIN_SCORE = max(40.0, min(95.0, float(os.getenv("PA_MIN_SCORE", "60"))))   # internal setup-quality threshold (0-100)
 except ValueError:
     PA_MIN_SCORE = 60.0
-MIN_PAYOUT = _int("MIN_PAYOUT", 80, 0, 100)
+MIN_PAYOUT = _int("MIN_PAYOUT", 70, 0, 100)
+ADVANCE_NOTICE_SEC = _int("ADVANCE_NOTICE_SEC", 30, 5, 120)   # signal lead time; entry = next 1M boundary after this (was 60 -> entry came one extra minute later)
 ADX_MIN = _int("ADX_MIN", 20, 10, 40)
 COOLDOWN_SEC = _int("COOLDOWN_SEC", 300, 120, 7200)
 MAX_SIGNALS_PER_SCAN = _int("MAX_SIGNALS_PER_SCAN", 2, 1, 10)
