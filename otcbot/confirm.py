@@ -1,7 +1,6 @@
 """Silent confirmation step: a setup is only sent after the NEXT closed 1M candle confirms it."""
-from engines.common import classify_structure
-
-from . import pa_signal
+from . import pa_signal  # must be first: it puts backend/signal_engine on sys.path
+from engines.common import classify_structure  # noqa: E402
 
 
 def confirmed(master, asset, direction, trigger_close, c1_rows, c5_rows, now):
