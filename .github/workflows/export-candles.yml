@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install exporter dependency
-        run: pip install git+https://github.com/A11ksa/API-Quotex.git
+        run: pip install pandas numpy git+https://github.com/A11ksa/API-Quotex.git
       - name: Export 1-minute candles (read-only, no orders)
         working-directory: backend/signal_engine
         env:
