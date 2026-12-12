@@ -20,8 +20,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install exporter dependency
-        run: pip install pandas numpy git+https://github.com/A11ksa/API-Quotex.git
+      - name: Install exporter dependencies
+        run: |
+          git clone --depth 1 https://github.com/A11ksa/API-Quotex.git /tmp/qx
+          ls /tmp/qx
+          if [ -f /tmp/qx/requirements.txt ]; then pip install -r /tmp/qx/requirements.txt; fi
+          pip install pandas numpy loguru websockets websocket-client aiohttp requests pytz python-dotenv
+          pip install /tmp/qx
       - name: Export 1-minute candles (read-only, no orders)
         working-directory: backend/signal_engine
         env:
