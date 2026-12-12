@@ -1,0 +1,26 @@
+name: Signal engine tests
+
+on:
+  push:
+    branches: [backtest-data]
+    paths: ['.github/workflows/signal-tests.yml', 'backend/signal_engine/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: backtest-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest
+      - name: Run signal_engine tests
+        working-directory: backend/signal_engine
+        run: python -m pytest -q tests
