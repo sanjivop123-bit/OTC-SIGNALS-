@@ -15,7 +15,9 @@ services:
         sync: false
       - key: QX_DEMO
         value: "1"
-      - key: MIN_SCORE
-        value: "5"
+      - key: PA_MIN_SCORE
+        value: "60"
+      - key: TREND_ENABLED
+        value: "0"
       - key: MIN_PAYOUT
         value: "80"
