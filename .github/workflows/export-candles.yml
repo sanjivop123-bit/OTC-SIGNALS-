@@ -1,0 +1,38 @@
+name: Export candles
+
+on:
+  push:
+    branches: [backtest-data]
+    paths: ['.github/workflows/export-candles.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: backtest-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install exporter dependency
+        run: pip install git+https://github.com/A11ksa/API-Quotex.git
+      - name: Export 1-minute candles (read-only, no orders)
+        working-directory: backend/signal_engine
+        env:
+          QX_SSID: ${{ secrets.QX_SSID }}
+          QX_DEMO: '1'
+        run: python -m tools.export_candles --all-open --limit 10 --count 2000 --out data
+      - name: Commit candles to backtest-data branch
+        run: |
+          git config user.name "candle-export"
+          git config user.email "candle-export@users.noreply.github.com"
+          git add -f backend/signal_engine/data
+          git diff --cached --quiet && echo "no new data" && exit 0
+          git commit -m "data: exported Quotex OTC 1m candles"
+          git push origin backtest-data
