@@ -20,4 +20,4 @@ services:
       - key: TREND_ENABLED
         value: "0"
       - key: MIN_PAYOUT
-        value: "80"
+        value: "70"
