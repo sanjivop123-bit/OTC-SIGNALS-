@@ -55,7 +55,7 @@ def to_candles(rows) -> List[Candle]:
     return [by_t[k] for k in sorted(by_t)]
 
 
-def drop_bad_history(candles: List[Candle], keep_recent: int = 40) -> List[Candle]:
+def drop_bad_history(candles: List[Candle], keep_recent: int = 10) -> List[Candle]:
     """Quotex can return a broken candle (open/close outside high-low) at the OLD end of a batch, which made the
     data-quality check reject the whole asset. Cut history up to it; recent candles are still checked."""
     cut = 0
