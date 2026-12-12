@@ -32,7 +32,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 EXPIRY_SEC = 120  # FIXED: every signal expires in exactly 2 minutes. Never configurable.
-MIN_SCORE = _int("MIN_SCORE", 5, 3, 6)
+MIN_SCORE = _int("MIN_SCORE", 5, 3, 6)   # legacy (indicator engine); unused by the price-action engine
+try:
+    PA_MIN_SCORE = max(40.0, min(95.0, float(os.getenv("PA_MIN_SCORE", "60"))))   # internal setup-quality threshold (0-100)
+except ValueError:
+    PA_MIN_SCORE = 60.0
 MIN_PAYOUT = _int("MIN_PAYOUT", 80, 0, 100)
 ADX_MIN = _int("ADX_MIN", 20, 10, 40)
 COOLDOWN_SEC = _int("COOLDOWN_SEC", 300, 120, 7200)
