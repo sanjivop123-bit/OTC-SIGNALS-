@@ -2,29 +2,25 @@
 import datetime as dt
 from . import config
 
-STATUS = {"WIN": "✅ WIN", "LOSS": "❌ LOSS", "DRAW": "➖ DRAW"}
+STATUS = {"WIN": "✅ WIN", "LOSS": "❌ LOSS", "DRAW": "➖ DRAW", "CANCELLED": "🚫 CANCELLED - setup changed before entry, do not trade"}
 
 
 def tstr(ts: int) -> str:
     return dt.datetime.utcfromtimestamp(int(ts) + config.TZ_OFFSET_MIN * 60).strftime("%H:%M:%S")
 
 
+ENGINE_TEXT = {"trend": "Trend with momentum", "breakout": "Breakout", "reversal": "Reversal", "time": "Time with movement"}
+
+
 def analysis_text(direction: str, passed, t5: str, t15: str) -> str:
-    bull = direction == "CALL"
+    """Price-action wording only (no indicators). `passed` = the confirming engines."""
     parts = []
-    if "EMA" in passed:
-        parts.append("EMA 9/21/50 stacked " + ("bullish" if bull else "bearish"))
-    if "MACD" in passed:
-        parts.append("MACD " + ("rising" if bull else "falling"))
-    if "RSI" in passed:
-        parts.append("RSI " + ("rising" if bull else "falling"))
-    if "ADX" in passed:
-        parts.append("ADX strong")
-    if "Candle" in passed:
-        parts.append("candle confirms")
-    if "MTF" in passed:
-        parts.append(f"5M trend {t5}, 15M trend {t15}")
-    return ", ".join(parts) or "Multiple indicators agree"
+    names = [ENGINE_TEXT.get(p, str(p)) for p in passed]
+    if names:
+        parts.append("Price action - " + " + ".join(names))
+    if t5 in ("Bullish", "Bearish"):
+        parts.append(f"5M structure {t5.lower()}")
+    return ", ".join(parts) or "Price action confirmed"
 
 
 def format_signal(name: str, direction: str, passed, t5: str, t15: str, entry_ts: int, result=None) -> str:

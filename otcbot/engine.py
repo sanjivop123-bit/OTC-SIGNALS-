@@ -6,10 +6,7 @@ import logging
 import time
 import json
 import os
-from . import config, strategy, formatter, analysis, lab, pa_engine
-
-LAB_ON = os.getenv("INDICATOR_LAB", "off").strip().lower() == "on"
-V2_MODE = os.getenv("ENGINE_V2", "off").strip().lower()   # off | shadow | live
+from . import config, formatter, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -31,7 +28,7 @@ class Engine:
         self.sig_count = 0
         self.bad_until = {}           # assets that timed out -> skipped briefly so healthy assets get scanned
         self.good_seen = False        # at least one healthy scan since the last (re)connect
-        self.lab_pend, self.lab_stats, self.lab_n, self.lab_loaded = {}, {}, 0, False
+        self.master = pa_signal.new_master()   # price-action Master Signal Engine (no indicators)
 
     async def load(self):
         v = await self.db.get_setting("enabled_assets", "")
@@ -50,7 +47,7 @@ class Engine:
         await self.db.set_setting("engine_on", "1" if self.on else "0")
 
     def min_score(self):
-        return min(6, config.MIN_SCORE + (1 if time.time() < self.boost_until else 0))
+        return config.PA_MIN_SCORE + (5.0 if time.time() < self.boost_until else 0.0)
 
     def cooldown(self):
         return config.COOLDOWN_SEC * (2 if time.time() < self.boost_until else 1)
@@ -70,8 +67,8 @@ class Engine:
 
     async def scan(self, entry_ts: int):
         today = dt.datetime.utcnow().date()
-        if self.paused_day == today and not LAB_ON:
-            return          # with the lab on we keep scanning (measuring) but never publish while paused
+        if self.paused_day == today:
+            return
         self.last_scan = time.time()
         self.scan_count += 1
         assets = [a for a in self.feed.tradable() if not self.enabled or a in self.enabled]
@@ -90,31 +87,19 @@ class Engine:
             async with sem:
                 try:
                     res = await asyncio.gather(self.feed.candles(a, 60, 200), self.feed.candles(a, 300, 120, max_age_candles=2),
-                                               self.feed.candles(a, 900, 120, max_age_candles=2), return_exceptions=True)
+                                               return_exceptions=True)
                     for x in res:
                         if isinstance(x, BaseException):
                             raise x
-                    c1, c5, c15 = res
+                    c1, c5 = res
                     if not c1 or c1[-1]["t"] != entry_ts - 60:
                         self.last_reject[a] = "stale/missing 1M data"
                         return
-                    if not c5 or not c15:
+                    if not c5:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
-                    if LAB_ON:
-                        await self.lab_step(a, c1, c5)
-                    d = strategy.analyse(c1, c5, c15, self.feed.payout(a), self.min_score())
-                    if V2_MODE in ("shadow", "live"):
-                        try:
-                            v2 = analysis.analyse_v2(c1, c5, c15)
-                            vk = ("v2", a, int(c1[-1]["t"]))
-                            if v2.direction != "WAIT" and vk not in self.seen:
-                                self.seen.add(vk)
-                                asyncio.create_task(self.v2_track(a, v2, entry_ts))
-                            if V2_MODE == "live" and d.direction != "WAIT" and v2.direction != d.direction:
-                                d.direction, d.reject = "WAIT", "v2: " + (v2.reject or "direction mismatch")
-                        except Exception as ex:  # noqa
-                            log.warning("v2 analysis failed: %s", ex)
+                    self.master.cfg.min_score = self.min_score()
+                    d = pa_signal.analyse(self.master, a, c1, c5, self.feed.payout(a))
                     self.last_reject[a] = d.reject or "signal"
                     if d.direction != "WAIT":
                         cands.append((a, d, c1[-1]["c"], c1[-70:]))
@@ -135,7 +120,7 @@ class Engine:
                 return
         else:
             self.bad_scans, self.good_seen = 0, True
-        cands.sort(key=lambda x: (x[1].score, x[1].adx), reverse=True)
+        cands.sort(key=lambda x: x[1].score, reverse=True)
         sent = 0
         for a, d, price, rows in cands:
             if sent >= config.MAX_SIGNALS_PER_SCAN or self.paused_day == today:
@@ -153,94 +138,52 @@ class Engine:
         if len(self.seen) > 5000:
             self.seen = set(list(self.seen)[-2000:])
 
-    async def publish(self, asset, d, price, entry_ts, rows=None):
+    async def publish(self, asset, d, price, scan_ts, rows=None):
+        """Advance notice. The entry time is the planned entry from the Master engine (the signal is re-validated then)."""
+        entry_ts = d.entry_ts
         sid = await self.db.add_signal({
-            "asset": asset, "direction": d.direction, "score": d.score, "created_ts": int(time.time()),
+            "asset": asset, "direction": d.direction, "score": int(round(d.score)), "created_ts": int(time.time()),
             "entry_ts": entry_ts, "expiry_ts": entry_ts + config.EXPIRY_SEC, "signal_price": price,
             "payout": self.feed.payout(asset),
-            "analysis": {"passed": d.passed, "adx": round(d.adx, 1), "rsi": round(d.rsi, 1), "t5": d.trend5, "t15": d.trend15}})
+            "analysis": {"passed": d.passed, "adx": 0, "rsi": 0, "t5": d.trend5, "t15": d.trend15,
+                         "score": d.score, "strategy": d.strategy}})
         text = formatter.format_signal(self.feed.name(asset), d.direction, d.passed, d.trend5, d.trend15, entry_ts)
         msgs = await self.send(text, asset, d.direction, rows, self.feed.name(asset), self.feed.payout(asset))
         await self.db.set_msgs(sid, msgs)
         self.sig_count += 1
-        log.info("Signal #%s %s %s %s/6", sid, asset, d.direction, d.score)
-        asyncio.create_task(self.track(sid, asset, d.direction, entry_ts, d, msgs))
+        log.info("Signal #%s %s %s score %.1f engines=%s entry=%s", sid, asset, d.direction, d.score, d.passed, entry_ts)
+        asyncio.create_task(self.confirm_and_track(sid, asset, d, entry_ts, msgs))
 
-    async def lab_step(self, a, c1, c5=None):
-        """Measure each indicator's real 2-min accuracy. Uses candles already fetched by the scan (no extra API calls)."""
+    async def confirm_and_track(self, sid, asset, d, entry_ts, msgs):
+        """At the planned entry time re-check the setup on fresh closed candles. Changed/stale -> CANCELLED (never traded);
+        still valid -> track the 2-minute result."""
         try:
-            if not self.lab_loaded:
-                self.lab_loaded = True
-                try:
-                    old = json.loads(await self.db.get_setting("lab_stats", "{}") or "{}")
-                    for nm, bk in old.items():
-                        for b, wl in bk.items():
-                            s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
-                            s[0] += wl[0]; s[1] += wl[1]
-                except Exception:  # noqa
-                    pass
-            by_t = {r["t"]: r for r in c1}
-            keep = []
-            for t_sig, vt, adx_ok in self.lab_pend.get(a, []):
-                o, x = by_t.get(t_sig + 60), by_t.get(t_sig + 120)
-                if o and x:
-                    up, dn = x["c"] > o["o"], x["c"] < o["o"]
-                    if up or dn:
-                        for nm, vv in vt.items():
-                            if vv == 0:
-                                continue
-                            win = (vv == 1) == up
-                            for b in (("all", "adx25") if adx_ok else ("all",)):
-                                s = self.lab_stats.setdefault(nm, {}).setdefault(b, [0, 0])
-                                s[0 if win else 1] += 1
-                elif c1[-1]["t"] < t_sig + 240:
-                    keep.append((t_sig, vt, adx_ok))
-            df = strategy.to_df(c1[-150:])
-            vt = lab.votes(df)
+            await asyncio.sleep(max(0, entry_ts + 1 - time.time()))
+            why = None
             try:
-                if c5:
-                    d5 = strategy.to_df(c5[-120:])
-                    vt.update(lab.setup_votes(df, d5))
-                    vt.update(pa_engine.lab_votes(df, d5))
+                r1 = await self.feed.fresh_history(asset, 60, 200)
+                r5 = await self.feed.candles(asset, 300, 120, max_age_candles=2)
+                final = pa_signal.revalidate(self.master, d, r1, r5)
+                if final.get("status") != pa_signal.STATUS_CONFIRMED:
+                    why = "; ".join(final.get("cancel_reasons") or ["setup changed"])
+            except asyncio.CancelledError:
+                raise
             except Exception as ex:  # noqa
-                log.debug("setup_votes: %s", ex)
-            ax = float(lab.ind.adx(df)[0].iloc[-1])
-            keep.append((int(c1[-1]["t"]), vt, ax >= 25))
-            self.lab_pend[a] = keep
-            self.lab_n += 1
-            if self.lab_n % 30 == 0:
-                await self.db.set_setting("lab_stats", json.dumps(self.lab_stats))
-        except asyncio.CancelledError:
-            raise
-        except Exception as ex:  # noqa
-            log.warning("lab_step failed: %s", ex)
-
-    async def v2_track(self, asset, v2, entry_ts):
-        """Shadow tracking: settle a V2 signal like a real one and keep win/loss tallies in settings (nothing is sent to users)."""
-        try:
-            await asyncio.sleep(max(0, entry_ts + config.EXPIRY_SEC + 4 - time.time()))
-            out = None
-            for _ in range(8):
-                try:
-                    out = await self.settle(asset, v2.direction, entry_ts)
-                except Exception:  # noqa
-                    out = None
-                if out:
-                    break
-                await asyncio.sleep(5)
-            if not out:
+                why = f"revalidation failed: {type(ex).__name__}"
+            if why:
+                await self.db.set_result(sid, None, None, "CANCELLED")
+                log.info("Signal #%s %s cancelled at entry: %s", sid, asset, why)
+                if msgs:
+                    txt = formatter.format_signal(self.feed.name(asset), d.direction, d.passed, d.trend5, d.trend15, entry_ts, "CANCELLED")
+                    for chat_id, mid in msgs:
+                        await self.edit(chat_id, mid, txt)
                 return
-            res = out[2]
-            st = json.loads(await self.db.get_setting("v2_stats", "{}") or "{}")
-            for k in ("all", asset):
-                s = st.setdefault(k, {"WIN": 0, "LOSS": 0, "DRAW": 0})
-                s[res] = s.get(res, 0) + 1
-            await self.db.set_setting("v2_stats", json.dumps(st))
-            log.info("V2 %s %s %s %s (all=%s)", V2_MODE, asset, v2.direction, res, st["all"])
+            await self.track(sid, asset, d.direction, entry_ts, d, msgs)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa
-            log.exception("v2_track failed")
+        except Exception as e:  # noqa
+            log.exception("confirm_and_track failed")
+            await self.db.log_error("tracker", e)
 
     async def settle(self, asset, direction, entry_ts, count=30):
         """entry = open of the candle starting at entry_ts; expiry = close of the candle starting at entry_ts+60."""
@@ -308,7 +251,7 @@ class Engine:
         last = await self.db.last_results(3)
         if len(last) == 3 and all(r == "LOSS" for r in last) and time.time() >= self.boost_until:
             self.boost_until = time.time() + 3600
-            await self.notify_admin("risk", "3 consecutive losses: min score +1 and cooldown x2 for 60 minutes")
+            await self.notify_admin("risk", "3 consecutive losses: min score +5 points and cooldown x2 for 60 minutes")
         day = int(dt.datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=dt.timezone.utc).timestamp())
         st = await self.db.stats(day)
         if st.get("LOSS", 0) >= config.MAX_DAILY_LOSSES and self.paused_day != dt.datetime.utcnow().date():

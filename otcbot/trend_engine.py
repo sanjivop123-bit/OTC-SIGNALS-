@@ -21,7 +21,7 @@ def _i(name, default):
         return default
 
 
-ENABLED = os.getenv('TREND_ENABLED', '1') != '0'
+ENABLED = os.getenv('TREND_ENABLED', '0') != '0'   # indicator-based second stream: OFF by default (price-action engine is the only signal source)
 MIN_SCORE = max(1, min(5, _i('TREND_MIN_SCORE', 4)))
 try:
     ER_MIN = float(os.getenv('TREND_ER_MIN', '0.25'))   # min trend cleanliness (0 = off); a pure random walk is ~0.18

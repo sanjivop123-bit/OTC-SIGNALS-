@@ -6,7 +6,7 @@ import logging
 import time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, ContextTypes
-from . import config, backtest
+from . import config
 from .engine import Engine
 from .market import QuotexFeed
 from .store import DB
@@ -170,14 +170,14 @@ class App:
     async def help(self, u, c):
         t = "/start /stop /stats /history /status /scans"
         if self.is_admin(u.effective_user.id):
-            t += ("\nAdmin: /startengine, /stopengine, /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, /backtest SYMBOL, "
+            t += ("\nAdmin: /startengine, /stopengine, /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, "
                   "/users, /ban ID, /unban ID, /errors, /why, /token NEW")
         await u.message.reply_text(t)
 
     async def status(self, u, c):
         e = self.engine
         txt = (f"Engine: {'ON' if e.on else 'OFF'} | Quotex: {'connected' if self.feed.connected else 'DISCONNECTED'}\n"
-               f"OTC assets open: {len(self.feed.tradable())} | Min score: {e.min_score()}/6 | Expiry: 2 min")
+               f"OTC assets open: {len(self.feed.tradable())} | Min score: {e.min_score():.0f}/100 | Expiry: 2 min")
         if self.is_admin(u.effective_user.id) and self.feed.last_error:
             txt += f"\nLast feed error: {self.feed.last_error[:200]}"
         await u.message.reply_text(txt)
@@ -290,27 +290,13 @@ class App:
         r = self.engine.last_reject
         await u.message.reply_text("Last scan decisions:\n" + "\n".join(f"{k}: {v}" for k, v in list(r.items())[:25]) if r else "No scan yet.")
 
-    @_adm
-    async def backtest_cmd(self, u, c):
-        if not c.args:
-            return await u.message.reply_text("/backtest EURUSD_otc")
-        s = c.args[0]
-        if not self.feed.connected or s not in self.feed.assets:
-            return await u.message.reply_text("Not connected or unknown symbol.")
-        await u.message.reply_text("Fetching real history and running backtest...")
-        rows = await self.feed.history(s, 60, 3000)
-        rep = await asyncio.to_thread(backtest.run, rows, self.feed.payout(s) or 80.0)
-        txt = backtest.to_text(s, rep)
-        await self.db.save_backtest(s, json.dumps(rep))
-        await u.message.reply_text(txt)
-
     def build(self):
         app = Application.builder().token(config.TOKEN).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
         from telegram.ext import CallbackQueryHandler
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
                          ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("token", self.token), ("assets", self.assets),
                          ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
-                         ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("backtest", self.backtest_cmd),
+                         ("unban", self.unban), ("errors", self.errors), ("why", self.why),
                          ("scans", self.scans_cmd), ("startengine", self.startengine), ("stopengine", self.stopengine),
                          ("start_engine", self.startengine), ("stop_engine", self.stopengine)]:
             app.add_handler(CommandHandler(name, fn))
