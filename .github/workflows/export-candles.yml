@@ -22,11 +22,10 @@ jobs:
           python-version: '3.11'
       - name: Install exporter dependencies
         run: |
-          git clone --depth 1 https://github.com/A11ksa/API-Quotex.git /tmp/qx
-          ls /tmp/qx
-          if [ -f /tmp/qx/requirements.txt ]; then pip install -r /tmp/qx/requirements.txt; fi
-          pip install pandas numpy loguru websockets websocket-client aiohttp requests pytz python-dotenv
-          pip install /tmp/qx
+          pip install beautifulsoup4 cloudscraper loguru pandas numpy playwright "pydantic>=2" requests "websockets>=12" "setuptools<81" asyncio-mqtt pytz python-dotenv
+          pip install --no-deps git+https://github.com/A11ksa/API-Quotex.git
+      - name: Check library imports
+        run: python -c "from api_quotex import AsyncQuotexClient; print('IMPORT OK')"
       - name: Export 1-minute candles (read-only, no orders)
         working-directory: backend/signal_engine
         env:
