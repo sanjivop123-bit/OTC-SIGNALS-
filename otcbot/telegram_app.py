@@ -171,7 +171,7 @@ class App:
     async def help(self, u, c):
         t = "/start /stop /stats /history /status /scans"
         if self.is_admin(u.effective_user.id):
-            t += ("\nAdmin: /startengine, /stopengine, /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, "
+            t += ("\nAdmin: /startengine, /stopengine, /engine (panel), /engine on|off, /assets, /enable SYMBOL, /disable SYMBOL, "
                   "/users, /ban ID, /unban ID, /errors, /why, /token NEW")
         await u.message.reply_text(t)
 
@@ -232,6 +232,22 @@ class App:
         await self.engine.save()
         await u.message.reply_text("⏹ Engine STOPPED.")
 
+    async def _engine_panel(self):
+        e = self.engine
+        names = [self.feed.name(x) for x in self.feed.tradable() if not e.enabled or x in e.enabled]
+        ago = f"{int(time.time() - e.last_scan)}s ago" if e.last_scan else "no scan yet"
+        txt = (f"⚙️ SIGNAL ENGINE: {'RUNNING 🟢' if e.on else 'STOPPED 🔴'}\n"
+               f"Pairs ({len(names)}): {', '.join(names) or 'none open'}\n"
+               f"Timeframe: M2 (expiry 2 min, min score {config.PA_MIN_SCORE:.0f}, cooldown {config.COOLDOWN_SEC // 60} min)\n"
+               f"Feed: {'connected' if self.feed.connected else 'DISCONNECTED'} | last scan: {ago}\n"
+               f"Scans: {e.scan_count} | signals sent: {e.sig_count}\n"
+               f"Approved users: {await self.db.user_count()}")
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("▶️ START ENGINE", callback_data="eng_start"),
+             InlineKeyboardButton("⏹ STOP ENGINE", callback_data="eng_stop")],
+            [InlineKeyboardButton("🔄 Refresh status", callback_data="eng_refresh")]])
+        return txt[:4000], kb
+
     @_adm
     async def engine_cmd(self, u, c):
         a = (c.args[0].lower() if c.args else "")
@@ -239,7 +255,24 @@ class App:
             self.engine.on = a == "on"
             self.engine.paused_day = None
             await self.engine.save()
-        await u.message.reply_text(f"Engine {'ON' if self.engine.on else 'OFF'}")
+        txt, kb = await self._engine_panel()
+        await u.message.reply_text(txt, reply_markup=kb)
+
+    async def engine_cb(self, u, c):
+        q = u.callback_query
+        if not self.is_admin(q.from_user.id):
+            return await q.answer("Admin only", show_alert=True)
+        act = q.data
+        if act in ("eng_start", "eng_stop"):
+            self.engine.on = act == "eng_start"
+            self.engine.paused_day = None
+            await self.engine.save()
+        await q.answer("Engine " + ("STARTED" if self.engine.on else "STOPPED") if act != "eng_refresh" else "Refreshed")
+        txt, kb = await self._engine_panel()
+        try:
+            await q.edit_message_text(txt, reply_markup=kb)
+        except Exception:   # message not modified
+            pass
 
     @_adm
     async def assets(self, u, c):
@@ -302,6 +335,7 @@ class App:
                          ("scans", self.scans_cmd), ("startengine", self.startengine), ("stopengine", self.stopengine),
                          ("start_engine", self.startengine), ("stop_engine", self.stopengine)]:
             app.add_handler(CommandHandler(name, fn))
+        app.add_handler(CallbackQueryHandler(self.engine_cb, pattern="^eng_(start|stop|refresh)$"))
         app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
         app.add_handler(CallbackQueryHandler(self.stop_cb, pattern="^stopsig$"))
         return app
