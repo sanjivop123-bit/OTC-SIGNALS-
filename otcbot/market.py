@@ -35,6 +35,8 @@ class QuotexFeed:
         self.on_error = on_error
         self._stop = False
         self.ssid = config.QX_SSID
+        self.on_new_ssid = None   # async callback(ssid): persist a session renewed by auto-login
+        self._last_login = 0.0
         self.kick = asyncio.Event()
         self._htf = {}   # (sym, tf, count) -> (bucket, rows): 5M/15M closed candles only change once per bucket
 
@@ -58,10 +60,43 @@ class QuotexFeed:
             from loguru import logger as _lg
             _lg.add(sys.stderr, level="WARNING", filter=lambda r: "42[" not in r["message"] and "session" not in r["message"].lower())
             QuotexFeed._sink = True
-        ok = await asyncio.wait_for(self.client.connect(), 90)
+        try:
+            ok = await asyncio.wait_for(self.client.connect(), 90)
+        except Exception as e:  # noqa
+            if type(e).__name__ == "AuthenticationError":
+                await self._auto_login()
+            raise
         if not ok:
             self.last_error = "Quotex session token expired. Admin: send /token NEW_TOKEN to the bot."
+            await self._auto_login()
         return bool(ok)
+
+    async def _auto_login(self) -> bool:
+        """Optional: QX_EMAIL + QX_PASSWORD set -> fetch a fresh session (max once per 30 min). Never logs credentials."""
+        import os
+        email, pwd = os.getenv("QX_EMAIL", "").strip(), os.getenv("QX_PASSWORD", "")
+        if not (email and pwd) or time.time() - self._last_login < 1800:
+            return False
+        self._last_login = time.time()
+        try:
+            from api_quotex.login import get_ssid
+            ok, data = await asyncio.wait_for(get_ssid(email=email, password=pwd, is_demo=config.QX_DEMO), 240)
+            ssid = config._norm_ssid(str((data or {}).get("ssid") or "")) if ok else ""
+        except Exception as e:  # noqa
+            self.last_error = "Auto-login failed (%s). Admin: send /token NEW_TOKEN to the bot." % type(e).__name__
+            log.warning("Quotex auto-login failed: %s", type(e).__name__)
+            return False
+        if not ssid:
+            self.last_error = "Auto-login got no session (captcha/PIN?). Admin: send /token NEW_TOKEN to the bot."
+            return False
+        self.ssid = ssid
+        log.info("Quotex auto-login OK - new session")
+        if self.on_new_ssid:
+            try:
+                await self.on_new_ssid(ssid)
+            except Exception as e:  # noqa
+                log.warning("persist new ssid failed: %s", type(e).__name__)
+        return True
 
     async def supervise(self):
         """Connect, then keep the session healthy; reconnect with exponential backoff."""
