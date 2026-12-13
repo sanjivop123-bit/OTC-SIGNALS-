@@ -75,9 +75,14 @@ class QuotexFeed:
         """Optional: QX_EMAIL + QX_PASSWORD set -> fetch a fresh session (max once per 30 min). Never logs credentials."""
         import os
         email, pwd = os.getenv("QX_EMAIL", "").strip(), os.getenv("QX_PASSWORD", "")
-        if not (email and pwd) or time.time() - self._last_login < 1800:
+        if not (email and pwd):
+            log.warning("Quotex auto-login skipped: QX_EMAIL / QX_PASSWORD missing or empty in Render env")
+            return False
+        if time.time() - self._last_login < 1800:
+            log.info("Quotex auto-login skipped: tried less than 30 min ago")
             return False
         self._last_login = time.time()
+        log.info("Quotex auto-login: trying now")
         try:
             from api_quotex.login import get_ssid
             ok, data = await asyncio.wait_for(get_ssid(email=email, password=pwd, is_demo=config.QX_DEMO), 240)
