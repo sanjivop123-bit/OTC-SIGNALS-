@@ -32,7 +32,15 @@ def _fmt(v):
 
 
 def make_chart(rows, title: str, direction: str) -> bytes:
-    rows = rows[-70:]
+    m2 = {}   # merge 1M candles into 2M candles for display
+    for r in rows:
+        k = r['t'] // 120 * 120
+        c = m2.get(k)
+        if c is None:
+            m2[k] = {'t': k, 'o': r['o'], 'h': r['h'], 'l': r['l'], 'c': r['c']}
+        else:
+            c['h'], c['l'], c['c'] = max(c['h'], r['h']), min(c['l'], r['l']), r['c']
+    rows = [m2[k] for k in sorted(m2)][-70:]
     W, H = 1000, 560
     img = Image.new('RGB', (W, H), BG)
     d = ImageDraw.Draw(img)
