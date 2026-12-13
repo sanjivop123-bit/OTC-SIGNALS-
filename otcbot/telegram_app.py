@@ -44,7 +44,8 @@ class App:
         if rows and direction:
             try:
                 from . import chart
-                title = f"{name or asset} 1M {os.getenv('TZ_LABEL', 'IST')}"
+                pct = f" ({payout:.0f}%)" if payout else ""
+                title = f"{name or asset}{pct} | TF: M2"
                 png = chart.make_chart(rows, title, direction)
             except Exception as ex:  # noqa
                 log.warning("chart failed: %s", ex)
