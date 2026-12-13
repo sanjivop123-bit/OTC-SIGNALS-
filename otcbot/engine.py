@@ -51,7 +51,7 @@ class Engine:
             nxt = (int(time.time() // 60) + 1) * 60
             await asyncio.sleep(max(0, nxt + 2 - time.time()))   # 2s after the 1M candle closed
             try:
-                if self.on and self.feed.connected:
+                if nxt % 120 == 0 and self.on and self.feed.connected:   # M2: scan when a 2M candle closes
                     await self.scan(nxt)
             except asyncio.CancelledError:
                 raise
@@ -74,7 +74,7 @@ class Engine:
             if a not in eligible and pay(a) < config.MIN_PAYOUT:
                 self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
         assets = sorted(eligible, key=pay, reverse=True)[:int(__import__("os").environ.get("MAX_SCAN_ASSETS", "12"))]
-        self.watch = {a: w for a, w in self.watch.items() if w[0].candle_t == entry_ts - 120}   # only last minute's setups
+        self.watch = {a: w for a, w in self.watch.items() if w[0].candle_t == entry_ts - 240}   # only the previous 2M candle's setups
         assets += [a for a in self.watch if a not in assets and pay(a) >= config.MIN_PAYOUT]
         sem = asyncio.Semaphore(config.CONCURRENCY)
         cands = []
@@ -95,6 +95,15 @@ class Engine:
                     if not c5:
                         self.last_reject[a] = "stale/missing HTF data"
                         return
+                    pairs = {}   # analysis runs on 2M candles built from complete 1M pairs
+                    for r in c1:
+                        pairs.setdefault(r["t"] // 120 * 120, []).append(r)
+                    c1 = [{"t": t, "o": p[0]["o"], "h": max(x["h"] for x in p), "l": min(x["l"] for x in p),
+                           "c": p[-1]["c"]} for t, p in sorted(pairs.items()) if len(p) == 2]
+                    if not c1 or c1[-1]["t"] != entry_ts - 120:
+                        self.last_reject[a] = "stale/missing 1M data"
+                        return
+                    self.master.cfg.entry_tf_seconds = 120
                     self.master.cfg.min_score = self.min_score()
                     w = self.watch.pop(a, None)
                     if w:   # second candle: confirm, then the signal goes out one minute before entry
