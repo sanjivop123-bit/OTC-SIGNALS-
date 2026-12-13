@@ -1,6 +1,7 @@
 """AI engine: an LLM reads the raw candles on its own and must agree before a signal is sent.
 Enabled only when GEMINI_API_KEY is set. If it is set and the call fails, the signal is NOT sent.
-A failed call is retried once (timeout / 429 / 5xx) before giving up; the agree rule is unchanged."""
+A failed call is retried once (timeout / 5xx) before giving up; 429 (quota) is not retried so
+no extra quota is burned. The agree rule is unchanged."""
 import asyncio
 import json
 import logging
@@ -47,7 +48,7 @@ def _ask(c1, c5) -> str:
                 raise
             time.sleep(1.0)
             continue
-        if r.status_code in (429, 500, 502, 503, 504) and not last:
+        if r.status_code in (500, 502, 503, 504) and not last:
             time.sleep(1.0)
             continue
         r.raise_for_status()
