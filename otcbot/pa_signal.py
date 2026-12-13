@@ -42,7 +42,7 @@ class Decision:
 
 
 def new_master() -> MasterSignalEngine:
-    return MasterSignalEngine(MasterConfig(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC))
+    return MasterSignalEngine(MasterConfig(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC, min_engine_strength=float(__import__("os").getenv("PA_ENGINE_STRENGTH", "55"))))
 
 
 def to_candles(rows) -> List[Candle]:
