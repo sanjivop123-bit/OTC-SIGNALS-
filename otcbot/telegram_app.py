@@ -5,7 +5,7 @@ import os
 import logging
 import time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, ContextTypes, ExtBot
 from . import config
 from .engine import Engine
 from .market import QuotexFeed
@@ -326,7 +326,7 @@ class App:
         await u.message.reply_text(txt[:4000])
 
     def build(self):
-        app = Application.builder().token(config.TOKEN).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
+        app = Application.builder().bot(BoldBot(config.TOKEN)).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
         from telegram.ext import CallbackQueryHandler
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
                          ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("token", self.token), ("assets", self.assets),
@@ -339,6 +339,24 @@ class App:
         app.add_handler(CallbackQueryHandler(self.stats_cb, pattern="^stats$"))
         app.add_handler(CallbackQueryHandler(self.stop_cb, pattern="^stopsig$"))
         return app
+
+
+class BoldBot(ExtBot):
+    """Every plain-text message/caption the bot sends is shown in bold letters."""
+    async def send_message(self, chat_id, text, *a, **k):
+        if not k.get("parse_mode"):
+            text = _bold(text)
+        return await super().send_message(chat_id, text, *a, **k)
+
+    async def edit_message_text(self, text, *a, **k):
+        if not k.get("parse_mode"):
+            text = _bold(text)
+        return await super().edit_message_text(text, *a, **k)
+
+    async def send_photo(self, chat_id, photo, caption=None, *a, **k):
+        if caption and not k.get("parse_mode"):
+            caption = _bold(caption)
+        return await super().send_photo(chat_id, photo, caption, *a, **k)
 
 
 def _bold(text: str) -> str:
