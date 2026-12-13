@@ -42,7 +42,22 @@ class Decision:
 
 
 def new_master() -> MasterSignalEngine:
-    return MasterSignalEngine(MasterConfig(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC, min_engine_strength=float(__import__("os").getenv("PA_ENGINE_STRENGTH", "55"))))
+    import os
+    kw = dict(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC,
+              min_engine_strength=float(os.getenv("PA_ENGINE_STRENGTH", "55")),
+              min_confirmations=int(os.getenv("PA_MIN_CONFIRM", "2")))
+    if os.getenv("PA_RELAX", "0") == "1":  # temporary looser pattern rules; unset/0 = original strategy
+        from engines.trend_engine import TrendConfig
+        from engines.breakout_engine import BreakoutConfig
+        from engines.reversal_engine import ReversalConfig
+        kw["engine_configs"] = {
+            "trend": TrendConfig(min_leg_span_mult=1.5, min_body_ratio=0.45, max_signal_wick_ratio=0.45,
+                                 pullback_min=0.15, pullback_max=0.75, displacement_mult=1.1),
+            "breakout": BreakoutConfig(min_body_ratio=0.50, max_breakout_wick_ratio=0.35,
+                                       displacement_mult=1.1, max_candles_after_break=8),
+            "reversal": ReversalConfig(min_prior_leg_span_mult=1.8, min_sweep_wick_ratio=0.30,
+                                       choch_min_body_ratio=0.45, choch_displacement_mult=1.0)}
+    return MasterSignalEngine(MasterConfig(**kw))
 
 
 def to_candles(rows) -> List[Candle]:
