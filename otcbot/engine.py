@@ -20,7 +20,7 @@ class Engine:
         self.seen = set()
         self.last_sig = {}
         self.watch = {}               # asset -> setup waiting (silently) for its confirmation candle
-        self.boost_until = 0.0
+        self.loss_until = {}         # asset -> time until which it is not analysed (after its own loss)
         self.paused_day = None
         self.last_scan = 0.0
         self.last_reject = {}
@@ -41,10 +41,10 @@ class Engine:
         await self.db.set_setting("engine_on", "1" if self.on else "0")
 
     def min_score(self):
-        return config.PA_MIN_SCORE + (5.0 if time.time() < self.boost_until else 0.0)
+        return config.PA_MIN_SCORE
 
     def cooldown(self):
-        return config.COOLDOWN_SEC * (2 if time.time() < self.boost_until else 1)
+        return config.COOLDOWN_SEC
 
     async def run(self):
         while True:
@@ -69,12 +69,14 @@ class Engine:
         # Payout is rejected anyway, so do not download candles for assets below MIN_PAYOUT.
         # Fetching all ~40 assets every minute overloads the small Render instance (timeouts / stale data).
         pay = lambda a: self.feed.payout(a) or 0
-        eligible = [a for a in assets if pay(a) >= config.MIN_PAYOUT and self.bad_until.get(a, 0) < time.time()]
+        eligible = [a for a in assets if pay(a) >= config.MIN_PAYOUT and self.bad_until.get(a, 0) < time.time()
+                    and self.loss_until.get(a, 0) <= time.time()]
         for a in assets:
             if a not in eligible and pay(a) < config.MIN_PAYOUT:
                 self.last_reject[a] = f"payout {pay(a):.0f}% below minimum {config.MIN_PAYOUT}"
         assets = sorted(eligible, key=pay, reverse=True)[:int(__import__("os").environ.get("MAX_SCAN_ASSETS", "12"))]
         self.watch = {a: w for a, w in self.watch.items() if w[0].candle_t == entry_ts - 240}   # only the previous 2M candle's setups
+        self.watch = {a: w for a, w in self.watch.items() if self.loss_until.get(a, 0) <= time.time()}
         assets += [a for a in self.watch if a not in assets and pay(a) >= config.MIN_PAYOUT]
         sem = asyncio.Semaphore(config.CONCURRENCY)
         cands = []
@@ -215,7 +217,7 @@ class Engine:
                 txt = formatter.format_signal(self.feed.name(asset), direction, d.passed, d.trend5, d.trend15, entry_ts, res)
                 for chat_id, mid in msgs:
                     await self.edit(chat_id, mid, txt)
-            await self.after_result()
+            self.after_result(asset, res, entry_ts)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa
@@ -238,12 +240,11 @@ class Engine:
                         await self.edit(chat_id, mid, txt)
                 except Exception:
                     pass
-                await self.after_result()
+                self.after_result(s["asset"], out[2], s["entry_ts"])
             except Exception:
                 pass
 
-    async def after_result(self):
-        last = await self.db.last_results(3)
-        if len(last) == 3 and all(r == "LOSS" for r in last) and time.time() >= self.boost_until:
-            self.boost_until = time.time() + 3600
-            await self.notify_admin("risk", "3 consecutive losses: min score +5 points and cooldown x2 for 60 minutes")
+    def after_result(self, asset, res, entry_ts):
+        """Only the asset that lost rests, for 5 minutes after expiry. Other assets keep running."""
+        if res == "LOSS":
+            self.loss_until[asset] = entry_ts + config.EXPIRY_SEC + config.LOSS_COOLDOWN_SEC

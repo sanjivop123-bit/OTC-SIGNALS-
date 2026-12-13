@@ -108,6 +108,10 @@ def analyse(master: MasterSignalEngine, asset: str, c1_rows, c5_rows, payout: Op
     if sig["decision"] not in (CALL, PUT) or sig["status"] != STATUS_PENDING or not sig.get("planned_entry_time"):
         d.reject = sig.get("explanation") or "no setup"
         return d
+    engines = sig["engine_confirmations"]
+    if "breakout" in engines and "trend" not in engines:   # breakouts without trend support lost most in live results
+        d.reject = "breakout without trend confirmation"
+        return d
     d.direction = sig["decision"]
     d.score = float(sig["score"])
     d.passed = list(sig["engine_confirmations"])

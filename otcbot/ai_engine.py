@@ -13,13 +13,16 @@ import requests
 log = logging.getLogger("ai_engine")
 
 ATTEMPTS = 2        # 1 call + 1 retry (a retry only happens after a failure)
-PER_TRY_TIMEOUT = 8  # seconds per HTTP attempt
+PER_TRY_TIMEOUT = 10 # seconds per HTTP attempt
 OVERALL_TIMEOUT = 22  # hard cap for the whole AI check
 
 PROMPT = (
-    "You are a price-action analyst. Use only the raw OHLC candles below (no indicators). "
-    "Decide the direction of price over the 2 minutes that start one minute after the last candle closes. "
-    "Answer WAIT unless the evidence is clear. Reply with JSON only: {\"direction\": \"CALL\" | \"PUT\" | \"WAIT\"}\n"
+    "You are a strict price-action analyst for short-expiry trading. Use only the raw OHLC candles below. "
+    "Predict the direction of price over the 2 minutes that start one minute after the last candle closes. "
+    "Check in order: (1) 5 minute swing structure, (2) 2 minute momentum and candle bodies, "
+    "(3) nearby support/resistance that could block the move, (4) rejection wicks or exhaustion after a long run, "
+    "(5) choppy or sideways price. If any check argues against the move, answer WAIT. "
+    "Reply with JSON only: {\"direction\": \"CALL\" | \"PUT\" | \"WAIT\", \"confidence\": 0-100}\n"
 )
 
 
@@ -33,12 +36,12 @@ def _table(rows):
 
 def _ask(c1, c5) -> str:
     model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
-    text = PROMPT + "\n5 minute candles (open,high,low,close; oldest first):\n" + _table(c5[-20:]) + \
-        "\n\n1 minute candles:\n" + _table(c1[-40:])
+    text = PROMPT + "\n5 minute candles (open,high,low,close; oldest first):\n" + _table(c5[-30:]) + \
+        "\n\n2 minute candles:\n" + _table(c1[-60:])
     url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model
     headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
     body = {"contents": [{"parts": [{"text": text}]}],
-            "generationConfig": {"responseMimeType": "application/json"}}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
     for attempt in range(ATTEMPTS):
         last = attempt + 1 >= ATTEMPTS
         try:
@@ -53,7 +56,10 @@ def _ask(c1, c5) -> str:
             continue
         r.raise_for_status()
         out = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return str(json.loads(out).get("direction", "WAIT")).upper()
+        ans = json.loads(out)
+        if float(ans.get("confidence", 0)) < float(os.getenv("AI_MIN_CONFIDENCE", "65")):
+            return "WAIT"
+        return str(ans.get("direction", "WAIT")).upper()
     raise RuntimeError("AI engine: no attempt made")
 
 
