@@ -116,7 +116,7 @@ class Engine:
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"
                             return
-                        log.info("Setup %s %s not confirmed - nothing sent", a, d.direction)
+                        log.info("Setup %s %s not confirmed (%s) - nothing sent", a, d.direction, getattr(confirm, "last_reason", "?"))
                     d = pa_signal.analyse(self.master, a, c1, c5, self.feed.payout(a))
                     self.last_reject[a] = (d.reject or "waiting for confirmation candle")[:160]
                     if d.direction != "WAIT":
@@ -126,7 +126,7 @@ class Engine:
                 except Exception as e:  # noqa
                     self.last_reject[a] = f"error {type(e).__name__}"
                     if isinstance(e, asyncio.TimeoutError):
-                        self.bad_until[a] = time.time() + 180
+                        self.bad_until[a] = time.time() + float(__import__("os").getenv("TIMEOUT_COOLDOWN", "180"))
         await asyncio.gather(*(one(a) for a in assets))
         try:   # one readable line per scan: how many assets were checked and why they had no signal
             from collections import Counter
