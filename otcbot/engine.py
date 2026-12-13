@@ -35,13 +35,6 @@ class Engine:
         v = await self.db.get_setting("enabled_assets", "")
         self.enabled = {x for x in v.split(",") if x}
         self.on = (await self.db.get_setting("engine_on", "1")) == "1"
-        # restore the daily-loss pause after a restart/deploy (it used to live only in memory and reset on every deploy)
-        try:
-            day = int(dt.datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=dt.timezone.utc).timestamp())
-            if (await self.db.stats(day)).get("LOSS", 0) >= config.MAX_DAILY_LOSSES:
-                self.paused_day = dt.datetime.utcnow().date()
-        except Exception:  # noqa
-            pass
 
     async def save(self):
         await self.db.set_setting("enabled_assets", ",".join(sorted(self.enabled)))
@@ -245,8 +238,3 @@ class Engine:
         if len(last) == 3 and all(r == "LOSS" for r in last) and time.time() >= self.boost_until:
             self.boost_until = time.time() + 3600
             await self.notify_admin("risk", "3 consecutive losses: min score +5 points and cooldown x2 for 60 minutes")
-        day = int(dt.datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=dt.timezone.utc).timestamp())
-        st = await self.db.stats(day)
-        if st.get("LOSS", 0) >= config.MAX_DAILY_LOSSES and self.paused_day != dt.datetime.utcnow().date():
-            self.paused_day = dt.datetime.utcnow().date()
-            await self.notify_admin("risk", f"Daily loss limit {config.MAX_DAILY_LOSSES} reached: scanning paused until 00:00 UTC")
