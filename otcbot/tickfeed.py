@@ -156,6 +156,7 @@ async def _maintain(feed):
                         await asyncio.sleep(0.05)
                 now = time.time()
                 need = [s for s in syms if not ST.ok(s, now) and retry.get(s, 0) < now]
+                need.sort(key=lambda s: -(feed.payout(s) or 0))   # after a reconnect, warm high-payout assets first
                 if need:
                     await asyncio.gather(*(warm_one(s) for s in need[:WARM_BATCH]), return_exceptions=True)
                 now = time.time()
