@@ -18,6 +18,7 @@ class App:
     def __init__(self):
         self.db = DB()
         self.feed = QuotexFeed(on_error=self.notify_admin)
+        self.feed.on_new_ssid = self._auto_ssid
         self.engine = None
         self.tg = None
         self._err_ts = {}
@@ -218,6 +219,24 @@ class App:
             except Exception as ex:  # noqa
                 log.warning("Render env persist failed: %s", type(ex).__name__)
         await self.tg.bot.send_message(chat, "Token saved. Reconnecting... send /status in 30 seconds.")
+
+    async def _auto_ssid(self, ssid):
+        """Feed renewed the session via auto-login: persist it exactly like /token does."""
+        await self.db.set_setting("qx_ssid", ssid)
+        await self.db.set_setting("qx_env", config.QX_SSID)
+        self._err_ts.clear()
+        key, sid = os.getenv("RENDER_API_KEY"), os.getenv("RENDER_SERVICE_ID")
+        if key and sid:
+            def _put():
+                import urllib.request
+                rq = urllib.request.Request(f"https://api.render.com/v1/services/{sid}/env-vars/QX_SSID", data=json.dumps({"value": ssid}).encode(),
+                                            method="PUT", headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json"})
+                urllib.request.urlopen(rq, timeout=20).read()
+            try:
+                await asyncio.to_thread(_put)
+            except Exception as ex:  # noqa
+                log.warning("Render env persist failed: %s", type(ex).__name__)
+        await self.notify_admin("quotex", "Auto-login OK: new Quotex session saved, reconnecting.")
 
     @_adm
     async def startengine(self, u, c):
