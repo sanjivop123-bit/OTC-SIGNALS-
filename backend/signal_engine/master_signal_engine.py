@@ -47,6 +47,9 @@ class MasterConfig:
     min_confirmations: int = 2
     required_any_of: Sequence[str] = ("trend", "breakout", "reversal")  # structure-based engine required
     min_score: float = 60.0
+    # A breakout / reversal at or above this strength may signal on its own, also when 5m structure is
+    # sideways/unclear (never when it opposes). 0 = off.
+    strong_solo_strength: float = 0.0
     # score = weighted-mean strength of confirming engines * (coverage_floor + (1-coverage_floor) * agreeing_weight/total_weight)
     # An arbitrary, configurable heuristic: more independent engines agreeing -> higher rating. Not a probability.
     coverage_floor: float = 0.75
@@ -140,14 +143,18 @@ class MasterSignalEngine:
             out["reasons"].append(f"CONFLICT: weak opposing output from {opposed_weak}")
             return out
 
+        solo = sorted(k for k in agree if k in ("breakout", "reversal")
+                      and cfg.strong_solo_strength > 0 and results[k].strength >= cfg.strong_solo_strength)
+        out["strong_solo"] = solo
+
         # higher-timeframe structure
         htf = classify_structure(c5)
         out["checks"]["htf_structure"] = htf
         want = "up" if direction == CALL else "down"
-        if htf["structure"] in ("sideways", "unclear"):
+        if htf["structure"] in ("sideways", "unclear") and not solo:
             out["reasons"].append(f"HTF structure is {htf['structure']} - rejected")
             return out
-        if htf["structure"] != want:
+        if htf["structure"] not in (want, "sideways", "unclear"):
             out["reasons"].append(f"HTF structure ({htf['structure']}) opposes {direction}")
             return out
 
@@ -158,7 +165,7 @@ class MasterSignalEngine:
             out["reasons"].append(f"sideways/unclear entry-timeframe market (efficiency {sw['efficiency']})")
             return out
 
-        if len(agree) < cfg.min_confirmations:
+        if len(agree) < cfg.min_confirmations and not solo:
             out["reasons"].append(f"only {len(agree)} confirming engine(s); need {cfg.min_confirmations}")
             return out
         if not (set(agree) & set(cfg.required_any_of)):
@@ -177,7 +184,7 @@ class MasterSignalEngine:
         out["decision"] = direction
         out["confirming_engines"] = sorted(agree)
         out["reasons"] = [f"{k}: {r}" for k in sorted(agree) for r in results[k].reasons]
-        out["reasons"].append(f"HTF 5m structure aligned ({htf['structure']})")
+        out["reasons"].append(f"HTF 5m structure {'aligned' if htf['structure'] == want else 'not opposing'} ({htf['structure']})")
         return out
 
     # -------------------------------------------------------------------- signals
@@ -208,6 +215,7 @@ class MasterSignalEngine:
                 "strategy_name": ("Price Action Confluence (" + "+".join(engines) + ")") if engines
                                  else "Price Action Confluence",
                 "engine_confirmations": engines,
+                "strong_solo": ev.get("strong_solo", []),
                 "score": ev["score"],
                 "score_note": DISCLAIMER,
                 "explanation": explanation,

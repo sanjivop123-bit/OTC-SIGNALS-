@@ -111,7 +111,7 @@ class Engine:
                     if w:   # second candle: confirm, then the signal goes out one minute before entry
                         d, trigger_close = w
                         if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
-                                             dt.datetime.now(dt.timezone.utc)):
+                                             dt.datetime.now(dt.timezone.utc), d.strong_solo):
                             d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"

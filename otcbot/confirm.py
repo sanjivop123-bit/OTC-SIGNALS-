@@ -6,7 +6,7 @@ from engines.common import classify_structure  # noqa: E402
 last_reason = ""
 
 
-def confirmed(master, asset, direction, trigger_close, c1_rows, c5_rows, now):
+def confirmed(master, asset, direction, trigger_close, c1_rows, c5_rows, now, strong_solo=False):
     """True when the candle after the trigger holds the move and nothing points the other way."""
     global last_reason
     last = c1_rows[-1]
@@ -23,7 +23,10 @@ def confirmed(master, asset, direction, trigger_close, c1_rows, c5_rows, now):
     if any(r["decision"] in ("CALL", "PUT") and r["decision"] != direction for r in ev["engines"].values()):
         last_reason = "opposing engine"
         return False
-    if classify_structure(c5)["structure"] != ("up" if direction == "CALL" else "down"):
+    allowed = {"up" if direction == "CALL" else "down"}
+    if strong_solo:
+        allowed |= {"sideways", "unclear"}
+    if classify_structure(c5)["structure"] not in allowed:
         last_reason = "HTF structure not aligned"
         return False
     last_reason = "ok"

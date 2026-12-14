@@ -38,6 +38,7 @@ class Decision:
     candle_t: int = 0
     entry_ts: int = 0                  # planned entry (epoch seconds)
     strategy: str = ""
+    strong_solo: bool = False          # strong breakout/reversal: 5M may be flat (never opposite)
     signal: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -45,7 +46,8 @@ def new_master() -> MasterSignalEngine:
     import os
     kw = dict(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC,
               min_engine_strength=float(os.getenv("PA_ENGINE_STRENGTH", "55")),
-              min_confirmations=int(os.getenv("PA_MIN_CONFIRM", "2")))
+              min_confirmations=int(os.getenv("PA_MIN_CONFIRM", "2")),
+              strong_solo_strength=float(os.getenv("PA_STRONG_SOLO", "80")))
     if os.getenv("PA_RELAX", "0") == "1":  # temporary looser pattern rules; unset/0 = original strategy
         from engines.trend_engine import TrendConfig
         from engines.breakout_engine import BreakoutConfig
@@ -124,7 +126,8 @@ def analyse(master: MasterSignalEngine, asset: str, c1_rows, c5_rows, payout: Op
         d.reject = sig.get("explanation") or "no setup"
         return d
     engines = sig["engine_confirmations"]
-    if "breakout" in engines and "trend" not in engines:   # breakouts without trend support lost most in live results
+    d.strong_solo = bool(sig.get("strong_solo"))
+    if "breakout" in engines and "trend" not in engines and "breakout" not in sig.get("strong_solo", []):   # weak breakouts without trend support lost most in live results
         d.reject = "breakout without trend confirmation"
         return d
     d.direction = sig["decision"]
