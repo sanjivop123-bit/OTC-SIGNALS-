@@ -68,6 +68,11 @@ def main():
         diag.apply()
     except Exception as ex:  # noqa
         log.warning('diag not installed: %s', ex)
+    try:   # self-check: reconnect a stuck feed and tell the admin
+        from otcbot import watchdog
+        watchdog.apply()
+    except Exception as ex:  # noqa
+        log.warning('watchdog not installed: %s', ex)
     APP = App()
     APP.build().run_polling(drop_pending_updates=True)
 
