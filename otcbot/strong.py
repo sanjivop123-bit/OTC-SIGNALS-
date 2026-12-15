@@ -1,7 +1,10 @@
 '''Stronger trend signals + learning loop.
 1. A signal must ALSO agree with the 5-minute trend (TREND_5M=0 turns it off).
-2. Every trend signal logs its features (RSI, volatility, EMA gap) in table trend_feat.
-3. /analyze (admin): win rate by direction / score / hour (IST) / RSI / volatility / EMA gap, plus better and worse zones.'''
+2. ADAPTIVE DIRECTION FILTER: if CALL (or PUT) signals won less than TREND_MIN_DIR_WIN % (default 52) over the last
+   3 days (min 60 settled), that direction is paused. After 3 days the old results age out and it is tested again.
+3. Every trend signal logs its features (RSI, volatility, EMA gap) in table trend_feat.
+4. /analyze (admin): win rate by direction / score / hour (IST) / RSI / volatility / EMA gap, plus better and worse zones.'''
+import asyncio
 import os
 import time
 from . import trend_engine as te
@@ -9,8 +12,37 @@ from . import trend_results as tr
 
 NL = chr(10)
 FEAT = {}
+REG = {}
 DDL = 'CREATE TABLE IF NOT EXISTS trend_feat(k TEXT PRIMARY KEY, rsi REAL, atrp REAL, gap REAL)'
 READY = {}
+
+
+def _min_dir():
+    try:
+        return float(os.environ.get('TREND_MIN_DIR_WIN', '52'))
+    except ValueError:
+        return 52.0
+
+
+def allowed(direction):
+    n, p = REG.get(direction, (0, 100.0))
+    return n < 60 or p >= _min_dir()
+
+
+async def _refresh(db):
+    q = ("SELECT direction, result, COUNT(*) AS n FROM trend_signals WHERE created_ts >= ? "
+         "AND result IN ('WIN','LOSS') GROUP BY direction, result")
+    while True:
+        try:
+            d = {}
+            for r in await db.fetch(q, int(time.time()) - 3 * 86400):
+                x = d.setdefault(r['direction'], [0, 0])
+                x[0 if r['result'] == 'WIN' else 1] += int(r['n'])
+            for k, (w, l) in d.items():
+                REG[k] = (w + l, 100.0 * w / (w + l))
+        except Exception:  # noqa
+            pass
+        await asyncio.sleep(300)
 
 
 async def _ensure(db):
@@ -90,6 +122,9 @@ async def analyze(self, u, c):
     out.append('')
     out.append('Better zones: ' + (' | '.join('%s %.0f%%' % (z[2], z[0]) for z in good) or 'none clear'))
     out.append('Worse zones: ' + (' | '.join('%s %.0f%%' % (z[2], z[0]) for z in bad) or 'none clear'))
+    out.append('')
+    out.append('Direction filter (3 days, min %.0f%%): ' % _min_dir() + ' | '.join(
+        '%s %.0f%% (%d) %s' % (k, REG[k][1], REG[k][0], 'ON' if allowed(k) else 'PAUSED') for k in sorted(REG)))
     await u.message.reply_text(NL.join(out)[:4000])
 
 
@@ -110,6 +145,8 @@ def apply():
             r['feat'] = (rsi, atr / closes[-1] * 100, (e9 - e21) / closes[-1] * 100 * sgn)
         except Exception:  # noqa
             pass
+        if not allowed(r['direction']):
+            r['trend_ok'] = False
         if os.environ.get('TREND_5M', '1') == '0':
             return r
         ok = _five_min(c, r['direction'])
@@ -122,7 +159,11 @@ def apply():
     te.evaluate = evaluate
 
     E = tr.TrendEngine2
-    o_cap, o_send = E._caption, E._send
+    o_cap, o_send, o_init = E._caption, E._send, E.__init__
+
+    def __init__(self, app):
+        o_init(self, app)
+        asyncio.ensure_future(_refresh(app.db))
 
     def _caption(self, name, res, entry_ts, payout):
         FEAT[name] = res.get('feat')
@@ -140,7 +181,7 @@ def apply():
                 pass
         return msgs
 
-    E._caption, E._send = _caption, _send
+    E.__init__, E._caption, E._send = __init__, _caption, _send
 
     from telegram.ext import CommandHandler
     from .telegram_app import App
