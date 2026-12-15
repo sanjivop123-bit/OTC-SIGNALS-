@@ -63,6 +63,11 @@ def main():
         tickfeed.apply()   # keep AFTER trend_tuning: it wraps the feed that trend_tuning patched
     except Exception as ex:  # noqa
         log.warning('tickfeed not installed: %s', ex)
+    try:   # stronger trend signals: must also agree with the 5-minute trend
+        from otcbot import strong
+        strong.apply()
+    except Exception as ex:  # noqa
+        log.warning('5M filter not installed: %s', ex)
     try:   # /assets diagnostic
         from otcbot import diag
         diag.apply()
