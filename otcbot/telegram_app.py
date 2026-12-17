@@ -6,7 +6,7 @@ import logging
 import time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, ContextTypes, ExtBot
-from . import config
+from . import config, learn
 from .engine import Engine
 from .market import QuotexFeed
 from .store import DB
@@ -95,6 +95,7 @@ class App:
             self.feed.ssid = saved
         application.create_task(self.feed.supervise())
         application.create_task(self.engine.run())
+        application.create_task(learn.loop(self.engine))
         application.create_task(self._pending_loop())
         if not config.QX_SSID:
             await self.notify_admin("config", "QX_SSID is not set - no market data, no signals.")
@@ -268,6 +269,11 @@ class App:
         return txt[:4000], kb
 
     @_adm
+    async def learn_cmd(self, u, c):
+        hrs = int(c.args[0]) if c.args and c.args[0].isdigit() else 48
+        await u.message.reply_text(await learn.summary(self.db, hrs))
+
+    @_adm
     async def engine_cmd(self, u, c):
         a = (c.args[0].lower() if c.args else "")
         if a in ("on", "off"):
@@ -348,7 +354,7 @@ class App:
         app = Application.builder().bot(BoldBot(config.TOKEN)).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
         from telegram.ext import CallbackQueryHandler
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
-                         ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("token", self.token), ("assets", self.assets),
+                         ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("learn", self.learn_cmd), ("token", self.token), ("assets", self.assets),
                          ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
                          ("unban", self.unban), ("errors", self.errors), ("why", self.why),
                          ("scans", self.scans_cmd), ("startengine", self.startengine), ("stopengine", self.stopengine),

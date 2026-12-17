@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import ai_engine, confirm, config, formatter, pa_signal
+from . import ai_engine, confirm, config, formatter, learn, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -152,13 +152,19 @@ class Engine:
                 break
             key = (a, d.candle_t)
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
+                await learn.rec(self.db, a, d, "cooldown", self.feed.payout(a))
                 continue
-            if not await ai_engine.agrees(d.direction, rows, htf):
+            agreed = await ai_engine.agrees(d.direction, rows, htf)
+            ai = dict(ai_engine.last_info)
+            if not agreed:
                 self.last_reject[a] = "AI engine did not agree"
+                await learn.rec(self.db, a, d, "ai_no" if ai else "ai_fail", self.feed.payout(a), ai)
                 continue
             if time.time() - entry_ts > config.MAX_SIGNAL_DELAY_SEC:
                 log.info("Dropping delayed signal %s", a)
+                await learn.rec(self.db, a, d, "late", self.feed.payout(a), ai)
                 continue
+            await learn.rec(self.db, a, d, "sent", self.feed.payout(a), ai)
             await self.publish(a, d, price, entry_ts, rows)
             self.seen.add(key)
             self.last_sig[a] = time.time()

@@ -12,6 +12,7 @@ import requests
 
 log = logging.getLogger("ai_engine")
 
+last_info = {}      # raw answer of the latest AI call (read by the learning engine)
 ATTEMPTS = 2        # 1 call + 1 retry (a retry only happens after a failure)
 PER_TRY_TIMEOUT = 10 # seconds per HTTP attempt
 OVERALL_TIMEOUT = 22  # hard cap for the whole AI check
@@ -57,6 +58,7 @@ def _ask(c1, c5) -> str:
         r.raise_for_status()
         out = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         ans = json.loads(out)
+        last_info.update(dir=str(ans.get("direction", "WAIT")).upper(), conf=float(ans.get("confidence", 0)))
         if float(ans.get("confidence", 0)) < float(os.getenv("AI_MIN_CONFIDENCE", "65")):
             return "WAIT"
         return str(ans.get("direction", "WAIT")).upper()
@@ -66,11 +68,14 @@ def _ask(c1, c5) -> str:
 async def agrees(direction, c1, c5) -> bool:
     if not enabled():
         return True
+    last_info.clear()
+    t0 = time.time()
     try:
         got = await asyncio.wait_for(asyncio.to_thread(_ask, c1, c5), OVERALL_TIMEOUT)
     except Exception as ex:  # noqa
         code = getattr(getattr(ex, "response", None), "status_code", "")
         log.warning("AI engine failed (%s %s): signal not sent", type(ex).__name__, code)
         return False
+    last_info["secs"] = round(time.time() - t0, 1)
     log.info("AI engine: %s (price action engines: %s)", got, direction)
     return got == direction
