@@ -73,14 +73,14 @@ async def analyze(self, u, c):
     if not self.is_admin(u.effective_user.id):
         return
     await _ensure(self.db)
-    q = ("SELECT s.asset, s.direction, s.score, s.entry_ts, s.result, f.rsi, f.atrp, f.gap FROM trend_signals s "
-         "LEFT JOIN trend_feat f ON f.k = s.k WHERE s.result IN ('WIN','LOSS') AND s.created_ts >= ? "
+    q = ("SELECT s.asset, s.direction, s.score, s.entry_ts, s.result, NULL AS rsi, NULL AS atrp, NULL AS gap FROM signals s "
+         "WHERE s.result IN ('WIN','LOSS') AND s.created_ts >= ? "
          "ORDER BY s.created_ts DESC LIMIT 5000")
     rows = [dict(r) for r in await self.db.fetch(q, int(time.time()) - 14 * 86400)]
     if len(rows) < 30:
-        return await u.message.reply_text('Only %d settled trend signals so far. Need 30+.' % len(rows))
+        return await u.message.reply_text('Only %d settled signals so far. Need 30+.' % len(rows))
     n0, p0 = _pct(rows)
-    out = ['📊 TREND SIGNALS ANALYSIS (last 14 days)', 'All: %.1f%% win (%d signals)' % (p0, n0), '']
+    out = ['📊 SIGNALS ANALYSIS (last 14 days)', 'All: %.1f%% win (%d signals)' % (p0, n0), '']
     zones = []
 
     def group(title, key, fmt=str, minn=20, top=None):
