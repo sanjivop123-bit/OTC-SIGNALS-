@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import ai_engine, confirm, config, formatter, learn, pa_signal
+from . import ai_engine, confirm, config, duel, formatter, learn, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -90,6 +90,7 @@ class Engine:
                         if isinstance(x, BaseException):
                             raise x
                     c1, c5 = res
+                    c1m = c1   # closed 1M candles for the bull-vs-bear duel
                     c5 = pa_signal.best_htf(c1, c5)
                     if not c1 or c1[-1]["t"] != entry_ts - 60:
                         self.last_reject[a] = "stale/missing 1M data"
@@ -112,6 +113,11 @@ class Engine:
                         d, trigger_close = w
                         if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
                                              dt.datetime.now(dt.timezone.utc), d.strong_solo):
+                            if os.getenv("DUEL_ENABLED", "1") != "0":   # bulls vs bears must back the same side
+                                dv = duel.duel(c1m)
+                                if not dv or dv.get("side") != d.direction:
+                                    self.last_reject[a] = "duel disagrees (%s)" % (dv or {}).get("tag", "no data")
+                                    return
                             d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"
