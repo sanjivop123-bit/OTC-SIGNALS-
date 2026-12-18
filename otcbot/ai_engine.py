@@ -23,6 +23,10 @@ PROMPT = (
     "Check in order: (1) 5 minute swing structure, (2) 2 minute momentum and candle bodies, "
     "(3) nearby support/resistance that could block the move, (4) rejection wicks or exhaustion after a long run, "
     "(5) choppy or sideways price. If any check argues against the move, answer WAIT. "
+    "Our price-action engines found the candidate signal given at the end (trend with momentum, or trend reversal). "
+    "You decide whether it is sent. Judge who dominates, buyers or sellers; whether price will keep trending or "
+    "reject at a level and fall or rise the other way; look at both CALL and PUT sides. "
+    "Answer the candidate's direction only if it is clearly the best side, otherwise WAIT. "
     "Reply with JSON only: {\"direction\": \"CALL\" | \"PUT\" | \"WAIT\", \"confidence\": 0-100}\n"
 )
 
@@ -35,10 +39,10 @@ def _table(rows):
     return "\n".join("%s,%s,%s,%s" % (r["o"], r["h"], r["l"], r["c"]) for r in rows)
 
 
-def _ask(c1, c5) -> str:
+def _ask(c1, c5, ctx="") -> str:
     model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
     text = PROMPT + "\n5 minute candles (open,high,low,close; oldest first):\n" + _table(c5[-30:]) + \
-        "\n\n2 minute candles:\n" + _table(c1[-60:])
+        "\n\n2 minute candles:\n" + _table(c1[-60:]) + "\n\nCandidate signal: " + ctx
     url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model
     headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
     body = {"contents": [{"parts": [{"text": text}]}],
@@ -65,13 +69,13 @@ def _ask(c1, c5) -> str:
     raise RuntimeError("AI engine: no attempt made")
 
 
-async def agrees(direction, c1, c5) -> bool:
+async def agrees(direction, c1, c5, ctx="") -> bool:
     if not enabled():
         return True
     last_info.clear()
     t0 = time.time()
     try:
-        got = await asyncio.wait_for(asyncio.to_thread(_ask, c1, c5), OVERALL_TIMEOUT)
+        got = await asyncio.wait_for(asyncio.to_thread(_ask, c1, c5, ctx), OVERALL_TIMEOUT)
     except Exception as ex:  # noqa
         code = getattr(getattr(ex, "response", None), "status_code", "")
         log.warning("AI engine failed (%s %s): signal not sent", type(ex).__name__, code)
