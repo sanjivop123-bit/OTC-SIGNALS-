@@ -154,7 +154,7 @@ class MasterSignalEngine:
         if htf["structure"] in ("sideways", "unclear") and not solo:
             out["reasons"].append(f"HTF structure is {htf['structure']} - rejected")
             return out
-        if htf["structure"] not in (want, "sideways", "unclear"):
+        if htf["structure"] not in (want, "sideways", "unclear") and "reversal" not in agree:
             out["reasons"].append(f"HTF structure ({htf['structure']}) opposes {direction}")
             return out
 
