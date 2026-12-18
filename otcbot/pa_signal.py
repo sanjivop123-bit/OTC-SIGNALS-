@@ -42,7 +42,7 @@ class Decision:
     signal: Dict[str, Any] = field(default_factory=dict)
 
 
-def new_master() -> MasterSignalEngine:
+def _new_master_all() -> MasterSignalEngine:
     import os
     kw = dict(min_score=config.PA_MIN_SCORE, advance_notice_seconds=config.ADVANCE_NOTICE_SEC,
               min_engine_strength=float(os.getenv("PA_ENGINE_STRENGTH", "55")),
