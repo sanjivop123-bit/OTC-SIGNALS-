@@ -17,7 +17,7 @@ def _per(rows):
 
 
 def _section(title, per, name):
-    lines = [title]
+    lines = [title] if title else []
     if not per:
         lines.append('No settled signals yet')
         return NL.join(lines)
@@ -39,8 +39,13 @@ async def result_cmd(self, u, c):
     l = sum(v[1] for p in (trend, main) for v in p.values())
     head = '📅 LAST %d HOURS %s' % (hours, _tag(w, l) if (w or l) else '')
     total = 'Win: %d  |  Loss: %d' % (w, l) + ('  |  %.0f%%' % (100.0 * w / (w + l)) if (w + l) else '')
-    txt = NL.join([head.strip(), '', total, '', _section('OTC TREND SIGNALS', trend, self.feed.name), '',
-                   _section('PAYOUT SIGNALS', main, self.feed.name)])
+    allp = {}   # one combined list: no separate streams
+    for p in (trend, main):
+        for a, (x, y) in p.items():
+            v = allp.setdefault(a, [0, 0])
+            v[0] += x
+            v[1] += y
+    txt = NL.join([head.strip(), '', total, '', _section(None, allp, self.feed.name)])
     await u.message.reply_text(txt)
 
 
