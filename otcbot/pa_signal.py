@@ -144,3 +144,14 @@ def revalidate(master: MasterSignalEngine, d: Decision, c1_rows, c5_rows,
     """Entry-time check. Returns the signal dict with status CONFIRMED_AT_ENTRY or CANCELLED (+ cancel_reasons)."""
     now = now or datetime.now(timezone.utc)
     return master.revalidate_at_entry(d.signal, to_candles(c1_rows), to_candles(c5_rows), now)
+
+
+def new_master() -> MasterSignalEngine:
+    """Two concepts only: trend with momentum, and trend reversal. Each can signal on its own."""
+    m = _new_master_all()
+    m.cfg.engine_weights = {"trend": 1.0, "reversal": 1.0}
+    m.cfg.required_any_of = ("trend", "reversal")
+    m.cfg.min_confirmations = 1
+    full = m._run_engines
+    m._run_engines = lambda c1, now: {k: v for k, v in full(c1, now).items() if k in ("trend", "reversal")}
+    return m
