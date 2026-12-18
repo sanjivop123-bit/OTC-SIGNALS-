@@ -113,12 +113,18 @@ class Engine:
                         d, trigger_close = w
                         if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
                                              dt.datetime.now(dt.timezone.utc), d.strong_solo):
-                            dv = duel.duel(c1m) if os.getenv("DUEL_ENABLED", "1") != "0" else None
-                            d.duel = dv   # the AI engine also sees who dominates
-                            if (os.getenv("DUEL_ENABLED", "1") != "0" and "reversal" not in d.passed
-                                    and (not dv or dv.get("side") != d.direction)):   # momentum needs bulls/bears on its side
-                                self.last_reject[a] = "duel disagrees (%s)" % (dv or {}).get("tag", "no data")
+                            pc, lc = c1[-2], c1[-1]   # previous candle high/low vs the confirming candle
+                            mid = (pc["h"] + pc["l"]) / 2
+                            rev = "reversal" in d.passed
+                            if d.direction == "CALL":
+                                ok = lc["c"] > (mid if rev else pc["h"])
+                            else:
+                                ok = lc["c"] < (mid if rev else pc["l"])
+                            if not ok:
+                                self.last_reject[a] = "last candle does not clear previous high/low"
                                 return
+                            d.pa_note = ("previous 2M candle high %s low %s; last 2M candle open %s high %s low %s close %s"
+                                         % (pc["h"], pc["l"], lc["o"], lc["h"], lc["l"], lc["c"]))
                             d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"
@@ -163,9 +169,9 @@ class Engine:
                 continue
             agreed = await ai_engine.agrees(
                 d.direction, rows, htf,
-                "%s, direction %s. Buyers vs sellers: %s." % (
+                "%s, direction %s. Confirmed by the next candle. Highs/lows: %s." % (
                     "TREND REVERSAL" if "reversal" in d.passed else "TREND WITH MOMENTUM", d.direction,
-                    (getattr(d, "duel", None) or {}).get("tag", "n/a")))
+                    getattr(d, "pa_note", "n/a")))
             ai = dict(ai_engine.last_info)
             if not agreed:
                 self.last_reject[a] = "AI engine did not agree"
