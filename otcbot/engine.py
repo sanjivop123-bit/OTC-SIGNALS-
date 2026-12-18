@@ -113,11 +113,12 @@ class Engine:
                         d, trigger_close = w
                         if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
                                              dt.datetime.now(dt.timezone.utc), d.strong_solo):
-                            if os.getenv("DUEL_ENABLED", "1") != "0":   # bulls vs bears must back the same side
-                                dv = duel.duel(c1m)
-                                if not dv or dv.get("side") != d.direction:
-                                    self.last_reject[a] = "duel disagrees (%s)" % (dv or {}).get("tag", "no data")
-                                    return
+                            dv = duel.duel(c1m) if os.getenv("DUEL_ENABLED", "1") != "0" else None
+                            d.duel = dv   # the AI engine also sees who dominates
+                            if (os.getenv("DUEL_ENABLED", "1") != "0" and "reversal" not in d.passed
+                                    and (not dv or dv.get("side") != d.direction)):   # momentum needs bulls/bears on its side
+                                self.last_reject[a] = "duel disagrees (%s)" % (dv or {}).get("tag", "no data")
+                                return
                             d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"
@@ -160,7 +161,11 @@ class Engine:
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
                 await learn.rec(self.db, a, d, "cooldown", self.feed.payout(a))
                 continue
-            agreed = await ai_engine.agrees(d.direction, rows, htf)
+            agreed = await ai_engine.agrees(
+                d.direction, rows, htf,
+                "%s, direction %s. Buyers vs sellers: %s." % (
+                    "TREND REVERSAL" if "reversal" in d.passed else "TREND WITH MOMENTUM", d.direction,
+                    (getattr(d, "duel", None) or {}).get("tag", "n/a")))
             ai = dict(ai_engine.last_info)
             if not agreed:
                 self.last_reject[a] = "AI engine did not agree"
