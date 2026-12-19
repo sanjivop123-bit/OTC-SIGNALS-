@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import ai_engine, confirm, config, duel, formatter, learn, pa_signal
+from . import ai_engine, candles, confirm, config, duel, formatter, learn, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -113,18 +113,11 @@ class Engine:
                         d, trigger_close = w
                         if confirm.confirmed(self.master, a, d.direction, trigger_close, c1, c5,
                                              dt.datetime.now(dt.timezone.utc), d.strong_solo):
-                            pc, lc = c1[-2], c1[-1]   # previous candle high/low vs the confirming candle
-                            mid = (pc["h"] + pc["l"]) / 2
-                            rev = "reversal" in d.passed
-                            if d.direction == "CALL":
-                                ok = lc["c"] > (mid if rev else pc["h"])
-                            else:
-                                ok = lc["c"] < (mid if rev else pc["l"])
+                            ok, why, note = candles.check(c1, d.direction, "reversal" in d.passed)
                             if not ok:
-                                self.last_reject[a] = "last candle does not clear previous high/low"
+                                self.last_reject[a] = why
                                 return
-                            d.pa_note = ("previous 2M candle high %s low %s; last 2M candle open %s high %s low %s close %s"
-                                         % (pc["h"], pc["l"], lc["o"], lc["h"], lc["l"], lc["c"]))
+                            d.pa_note = note
                             d.candle_t, d.entry_ts = c1[-1]["t"], entry_ts + 60
                             cands.append((a, d, c1[-1]["c"], c1[-70:], c5[-30:]))
                             self.last_reject[a] = "signal"
