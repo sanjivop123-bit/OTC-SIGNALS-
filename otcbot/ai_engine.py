@@ -24,7 +24,7 @@ PROMPT = (
     "(3) nearby support/resistance that could block the move, (4) rejection wicks or exhaustion after a long run, "
     "(5) choppy or sideways price. If any check argues against the move, answer WAIT. "
     "Our price-action engines found the candidate signal given at the end (trend with momentum, or trend reversal). "
-    "You decide whether it is sent. Compare the last candle's high and low with the previous candle's, judge who dominates, buyers or sellers, and whether the momentum could fail and fall back the other way; whether price will keep trending or "
+    "You decide whether it is sent. Study the wicks and bodies of the last two candles (long lower wicks = buyers defending, long upper wicks = sellers), decide whether this is continuation or a real reversal, compare the last candle's high and low with the previous candle's, judge who dominates, buyers or sellers, and whether the momentum could fail and fall back the other way; whether price will keep trending or "
     "reject at a level and fall or rise the other way; look at both CALL and PUT sides. "
     "Answer the candidate's direction only if it is clearly the best side, otherwise WAIT. "
     "Reply with JSON only: {\"direction\": \"CALL\" | \"PUT\" | \"WAIT\", \"confidence\": 0-100}\n"
