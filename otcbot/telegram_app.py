@@ -56,7 +56,9 @@ class App:
                 png = card.make(asset, direction)
             except Exception as ex:  # noqa
                 log.warning("card failed: %s", ex)
-        for uid in await self.db.recipients():
+        audience = (await self.db.get_setting("audience")) or "admin"   # admin = only the admins get signals until /audience all
+        ids = list(config.ADMINS) if audience != "all" else await self.db.recipients()
+        for uid in ids:
             try:
                 if png:
                     m = await self.tg.bot.send_photo(uid, png, caption=_bold(text), reply_markup=self.stop_kb())
@@ -350,13 +352,20 @@ class App:
         txt = ("Last scan decisions:\n" + "\n".join(f"{k}: {str(v)[:120]}" for k, v in list(r.items())[:25])) if r else "No scan yet."
         await u.message.reply_text(txt[:4000])
 
+    @_adm
+    async def audience(self, u, c):
+        if c.args and c.args[0].lower() in ("admin", "all"):
+            await self.db.set_setting("audience", c.args[0].lower())
+        cur = (await self.db.get_setting("audience")) or "admin"
+        await u.message.reply_text("Signals go to: %s\nUse /audience admin or /audience all" % ("ALL users" if cur == "all" else "admins only"))
+
     def build(self):
         app = Application.builder().bot(BoldBot(config.TOKEN)).post_init(self.post_init).post_shutdown(self.post_shutdown).build()
         from telegram.ext import CallbackQueryHandler
         for name, fn in [("start", self.start), ("stop", self.stop), ("stats", self.stats), ("history", self.history),
                          ("help", self.help), ("status", self.status), ("engine", self.engine_cmd), ("learn", self.learn_cmd), ("token", self.token), ("assets", self.assets),
                          ("enable", self.enable), ("disable", self.disable), ("users", self.users), ("ban", self.ban),
-                         ("unban", self.unban), ("errors", self.errors), ("why", self.why),
+                         ("unban", self.unban), ("errors", self.errors), ("why", self.why), ("audience", self.audience),
                          ("scans", self.scans_cmd), ("startengine", self.startengine), ("stopengine", self.stopengine),
                          ("start_engine", self.startengine), ("stop_engine", self.stopengine)]:
             app.add_handler(CommandHandler(name, fn))
