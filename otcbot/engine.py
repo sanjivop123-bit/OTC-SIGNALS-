@@ -231,14 +231,44 @@ class Engine:
             await self.db.set_result(sid, e, x, res)
             if msgs and d:
                 txt = formatter.format_signal(self.feed.name(asset), direction, d.passed, d.trend5, d.trend15, entry_ts, res)
+                if res == "LOSS":
+                    txt += "\n\n\U0001F501 Martingale 1: checking the next 2 min..."
                 for chat_id, mid in msgs:
                     await self.edit(chat_id, mid, txt)
             self.after_result(asset, res, entry_ts)
+            if res == "LOSS" and msgs and d:
+                asyncio.create_task(self.track_mg(sid, asset, direction, entry_ts, d, msgs))
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa
             log.exception("tracker failed")
             await self.db.log_error("tracker", e)
+
+    async def track_mg(self, sid, asset, direction, entry_ts, d, msgs):
+        """Information only. After a LOSS: would the same direction, entered the moment the first trade expired, have won?"""
+        try:
+            mg_ts = entry_ts + config.EXPIRY_SEC
+            await asyncio.sleep(max(0, mg_ts + config.EXPIRY_SEC + 4 - time.time()))
+            out = None
+            for _ in range(12):
+                try:
+                    out = await self.settle(asset, direction, mg_ts)
+                except Exception as ex:  # noqa
+                    log.debug("mg settle retry: %s", ex)
+                if out:
+                    break
+                await asyncio.sleep(5)
+            res = out[2] if out else "n/a"
+            label = {"WIN": "\u2705 PROFIT", "LOSS": "\u274C LOSS", "DRAW": "\u2796 DRAW"}.get(res, "no data")
+            log.info("MG1 #%s %s %s -> %s", sid, asset, direction, res)
+            txt = formatter.format_signal(self.feed.name(asset), direction, d.passed, d.trend5, d.trend15, entry_ts, "LOSS")
+            txt += "\n\n\U0001F501 Martingale 1 (next 2 min, same direction): " + label
+            for chat_id, mid in msgs:
+                await self.edit(chat_id, mid, txt)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa
+            log.exception("mg tracker failed")
 
     async def resolve_pending(self):
         import json
