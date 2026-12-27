@@ -6,7 +6,7 @@ import logging
 import time
 import json
 import os
-from . import ai_engine, brain, candles, confirm, config, duel, formatter, learn, pa_signal
+from . import ai_engine, candles, confirm, config, duel, formatter, learn, pa_signal
 
 log = logging.getLogger("engine")
 
@@ -160,14 +160,6 @@ class Engine:
             if key in self.seen or time.time() - self.last_sig.get(a, 0) < self.cooldown():
                 await learn.rec(self.db, a, d, "cooldown", self.feed.payout(a))
                 continue
-            bmode = brain.mode()                 # Python brain (price action, free): vetoes chasing / walls / rejection before the AI is asked
-            if bmode != "off":
-                bok, bwhy = brain.judge(d.direction, rows, "reversal" in d.passed)
-                log.info("Brain %s %s [%s]: %s - %s", a, d.direction, bmode, "OK" if bok else "VETO", bwhy)
-                if not bok and bmode == "filter":
-                    self.last_reject[a] = bwhy
-                    await learn.rec(self.db, a, d, "brain_no", self.feed.payout(a))
-                    continue
             agreed = await ai_engine.agrees(
                 d.direction, rows, htf,
                 "%s, direction %s. Confirmed by the next candle. Highs/lows: %s." % (
